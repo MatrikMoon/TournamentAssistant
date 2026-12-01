@@ -1,4 +1,5 @@
 ﻿using System;
+using IPA.Utilities.Async;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,13 +22,9 @@ namespace TournamentAssistant.Utilities
             await semaphore.WaitAsync();
             try
             {
-                var cached = GetCached(cacheKey);
-                if (cached != null)
-                {
-                    return cached;
-                }
-
-                return await LoadTexture(url, cacheKey);
+                // Both cached textures and Unity web requests must be created on the main thread.
+                return await UnityMainThreadTaskScheduler.Factory.StartNew(async () =>
+                    GetCached(cacheKey) ?? await LoadTexture(url, cacheKey)).Unwrap();
             }
             finally
             {
@@ -40,27 +37,26 @@ namespace TournamentAssistant.Utilities
             using var request = UnityWebRequestTexture.GetTexture(url);
             var asyncOp = request.SendWebRequest();
 
-            while (!asyncOp.isDone)
+            if (!asyncOp.isDone)
             {
-                await Task.Yield();
+                var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                asyncOp.completed += _ => completed.TrySetResult(true);
+                await completed.Task;
             }
 
-            // #if UNITY_2020_1_OR_NEWER
-#if true
-            if (request.result != UnityWebRequest.Result.Success)
-#else
-            if (request.isNetworkError || request.isHttpError)
-#endif
+            var error = request.error;
+            if (!string.IsNullOrEmpty(error))
             {
-                Debug.LogError(request.error);
+                Debug.LogError(error);
                 return null;
             }
 
             var resultTexture = DownloadHandlerTexture.GetContent(request);
+            if (resultTexture == null) return null;
 
             CacheTexture(cacheKey, resultTexture);
 
-            return DownloadHandlerTexture.GetContent(request);
+            return resultTexture;
         }
 
         private static void CacheTexture(string name, Texture2D texture)
