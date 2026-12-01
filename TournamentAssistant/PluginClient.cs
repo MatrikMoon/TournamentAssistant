@@ -75,7 +75,7 @@ namespace TournamentAssistant
                     BeatmapCharacteristicSO desiredCharacteristic = null;
                     var playerData = await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
                     {
-                        desiredLevel = SongUtils.masterLevelList?.FirstOrDefault(x => x.levelID.ToUpper() == levelId);
+                        desiredLevel = SongUtils.GetLevelById(levelId);
                         var beatmapSet = string.IsNullOrEmpty(characteristicName)
                             ? desiredLevel?.previewDifficultyBeatmapSets?.FirstOrDefault()
                             : desiredLevel?.previewDifficultyBeatmapSets?.FirstOrDefault(x => x.beatmapCharacteristic.serializedName == characteristicName);
@@ -311,7 +311,7 @@ namespace TournamentAssistant
                         }
                     }
 
-                    if (SongUtils.masterLevelList.Any(x => x.levelID.ToUpper() == loadSong.LevelId.ToUpper()))
+                    if (SongUtils.GetLevelById(loadSong.LevelId) != null)
                     {
                         await loadLevel();
                     }

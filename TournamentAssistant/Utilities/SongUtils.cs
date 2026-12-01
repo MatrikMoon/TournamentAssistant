@@ -22,6 +22,19 @@ namespace TournamentAssistant.Utilities
 
         public static List<IPreviewBeatmapLevel> masterLevelList;
 
+        // index of masterLevelList by level id (case-insensitive), swapped as a whole on refresh
+        private static Dictionary<string, IPreviewBeatmapLevel> levelsById = new(StringComparer.OrdinalIgnoreCase);
+
+        public static IPreviewBeatmapLevel GetLevelById(string levelId)
+        {
+            if (string.IsNullOrEmpty(levelId))
+            {
+                return null;
+            }
+
+            return levelsById.TryGetValue(levelId, out var level) ? level : null;
+        }
+
         public static void OnEnable()
         {
             Loader.SongsLoadedEvent += Loader_SongsLoadedEvent;
@@ -79,12 +92,25 @@ namespace TournamentAssistant.Utilities
         {
             if (_beatmapLevelsModel == null) _beatmapLevelsModel = Resources.FindObjectsOfTypeAll<BeatmapLevelsModel>().First();
 
-            masterLevelList = new List<IPreviewBeatmapLevel>();
+            var newLevelList = new List<IPreviewBeatmapLevel>();
+            var newLevelsById = new Dictionary<string, IPreviewBeatmapLevel>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var pack in _beatmapLevelsModel.allLoadedBeatmapLevelPackCollection.beatmapLevelPacks)
             {
-                masterLevelList.AddRange(pack.beatmapLevelCollection.beatmapLevels);
+                foreach (var level in pack.beatmapLevelCollection.beatmapLevels)
+                {
+                    newLevelList.Add(level);
+
+                    // keep first occurrence if a level is in multiple packs
+                    if (!newLevelsById.ContainsKey(level.levelID))
+                    {
+                        newLevelsById[level.levelID] = level;
+                    }
+                }
             }
+
+            masterLevelList = newLevelList;
+            levelsById = newLevelsById;
 
             // This snippet helps me build the hardcoded list that ends up in OstHelper.cs
             /*var output = string.Join("\n", _beatmapLevelsModel.allLoadedBeatmapLevelPackCollection.beatmapLevelPacks.Select(x => $@"
@@ -245,7 +271,7 @@ namespace TournamentAssistant.Utilities
 
         public static async Task<IBeatmapLevel> LoadSong(string levelId)
         {
-            IPreviewBeatmapLevel level = masterLevelList.FirstOrDefault(x => x.levelID.ToUpper() == levelId.ToUpper());
+            IPreviewBeatmapLevel level = GetLevelById(levelId);
 
             // The level list can be out of date if a SongCore refresh failed
             if (level == null)
