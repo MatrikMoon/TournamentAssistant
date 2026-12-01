@@ -22,7 +22,7 @@ namespace TournamentAssistant
         public string CurrentMatch { get; set; }
 
         public event Func<IBeatmapLevel, Task> LoadedSong;
-        public event Func<IPreviewBeatmapLevel, BeatmapCharacteristicSO, BeatmapDifficulty, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, Task> PlaySong;
+        public event Func<IPreviewBeatmapLevel, BeatmapCharacteristicSO, BeatmapDifficulty, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, int, Task> PlaySong;
 
         protected override async Task Client_PacketReceived(Packet packet)
         {
@@ -193,7 +193,7 @@ namespace TournamentAssistant
 
                     PlaySong?.Invoke(desiredLevel, desiredCharacteristic, desiredDifficulty, gameplayModifiers,
                         playerSettings, playerData.overrideEnvironmentSettings, colorScheme, playSong.GameplayParameters.ShowScoreboard,
-                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause);
+                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause, playSong.CountdownMs);
                 }
                 else if (command.TypeCase == Command.TypeOneofCase.modify_gameplay)
                 {

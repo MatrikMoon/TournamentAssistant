@@ -478,10 +478,12 @@ namespace TournamentAssistant.UI.FlowCoordinators
             bool useFloatingScoreboard = false,
             bool useSync = false,
             bool disableFail = false,
-            bool disablePause = false)
+            bool disablePause = false,
+            int countdownMs = 0)
         {
             // Set up per-play settings
             Plugin.UseSync = useSync;
+            Plugin.StartCountdownMs = countdownMs;
             Plugin.UseFloatingScoreboard = useFloatingScoreboard;
             Plugin.DisableFail = disableFail;
             Plugin.DisablePause = disablePause;
