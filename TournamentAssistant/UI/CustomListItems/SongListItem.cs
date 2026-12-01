@@ -62,6 +62,7 @@ namespace TournamentAssistant.UI.CustomListItems
 
         public IPreviewBeatmapLevel level;
         private Sprite coverImageSprite;
+        private bool coverImageLoading;
 
         private CancellationTokenSource cancellationToken;
 
@@ -217,12 +218,20 @@ namespace TournamentAssistant.UI.CustomListItems
 
             if (coverImageSprite == null && level != null)
             {
+                // refresh runs on every hover/scroll, skip if already loading
+                if (coverImageLoading) return;
+
+                coverImageLoading = true;
                 try
                 {
                     // This is the same borrowed Sprite used by Solo's LevelListTableCell.
                     coverImageSprite = await level.GetCoverImageAsync(cancellationToken.Token);
                 }
                 catch (OperationCanceledException) { return; }
+                finally
+                {
+                    coverImageLoading = false;
+                }
             }
 
             if (disposed) return;
