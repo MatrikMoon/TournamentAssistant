@@ -186,12 +186,14 @@ foreach ($target in $targets) {
         Invoke-Native $repoRoot "git" @("rev-parse", "--verify", "$($target.Ref)^{commit}")
         $patchPath = Join-Path ([IO.Path]::GetTempPath()) "ta-pcvr-$($target.Version)-$PID.patch"
         try {
+            # The current texture loader uses the same UnityWebRequest API on all targets.
             Invoke-Native $repoRoot "git" @(
                 "diff", "--binary", "--output=$patchPath", $compatibilityBase, $target.Ref, "--", "TournamentAssistant",
                 ":(exclude)TournamentAssistant/TournamentAssistant.csproj",
                 ":(exclude)TournamentAssistant/manifest.json",
                 ":(exclude)TournamentAssistant/UI/FlowCoordinators/QualifierCoordinator.cs",
-                ":(exclude)TournamentAssistant/UI/FlowCoordinators/RoomCoordinator.cs"
+                ":(exclude)TournamentAssistant/UI/FlowCoordinators/RoomCoordinator.cs",
+                ":(exclude)TournamentAssistant/Utilities/ImageDownloadManager.cs"
             )
             $stageRelative = [IO.Path]::GetRelativePath($repoRoot, $stageRoot).Replace('\', '/')
             Invoke-Native $repoRoot "git" @("apply", "--directory=$stageRelative", "--whitespace=nowarn", $patchPath)

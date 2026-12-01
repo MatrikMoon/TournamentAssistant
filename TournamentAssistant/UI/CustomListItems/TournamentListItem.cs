@@ -1,9 +1,7 @@
 ﻿#pragma warning disable 0649
 #pragma warning disable 0414
 using BeatSaberMarkupLanguage.Attributes;
-using IPA.Utilities.Async;
 using System;
-using System.Threading.Tasks;
 using TMPro;
 using TournamentAssistant.Utilities;
 using TournamentAssistantShared;
@@ -51,55 +49,42 @@ namespace TournamentAssistant.UI.CustomListItems
             serverDetailsText.color = new Color(0.65f, 0.65f, 0.65f, 1f);
         }
 
-        private void LoadTournamentImage()
+        private async void LoadTournamentImage()
         {
-            var defaultTexture = new Texture2D(1, 1);
-            defaultTexture.SetPixel(0, 0, Color.clear);
-
-            if (!string.IsNullOrWhiteSpace(tournament.Settings.TournamentImage))
+            var imageKey = tournament.Settings.TournamentImage;
+            if (tournamentImage == null || string.IsNullOrWhiteSpace(imageKey) || tournamentImage.texture != Texture2D.blackTexture)
             {
-                if (tournamentImage.texture == Texture2D.blackTexture)
+                return;
+            }
+
+            if (tournamentImageTexture != null)
+            {
+                tournamentImage.texture = tournamentImageTexture;
+                return;
+            }
+
+            if (loadingImage) return;
+
+            loadingImage = true;
+            try
+            {
+                var url = $"https://{Constants.MASTER_SERVER}:{Constants.MASTER_API_PORT}/api/file/{imageKey}";
+                tournamentImageTexture = await ImageDownloadManager.DownloadTexture(url, imageKey);
+
+                // The list can be closed while a thumbnail is downloading.
+                if (tournamentImage != null)
                 {
-                    // If the texture *was* loaded, but unity has re-set the image texture to black, we can just set it back to the texture we still have in memory.
-                    // This is probably performance heresy, but you'll have to sue me to get me to regret it
-                    if (tournamentImageTexture != null)
-                    {
-                        tournamentImage.texture = tournamentImageTexture ?? defaultTexture;
-                    }
-                    else if (ImageDownloadManager.IsCached(tournament.Settings.TournamentImage))
-                    {
-                        tournamentImageTexture = ImageDownloadManager.GetCached(tournament.Settings.TournamentImage);
-                        tournamentImage.texture = tournamentImageTexture ?? defaultTexture;
-                    }
-                    else if (!loadingImage)
-                    {
-                        loadingImage = true;
-
-                        // Download images in a new thread
-                        Task.Run(async () =>
-                        {
-                            try
-                            {
-                                var webTexture = await ImageDownloadManager.DownloadTexture($"https://{Constants.MASTER_SERVER}:{Constants.MASTER_API_PORT}/api/file/{tournament.Settings.TournamentImage}", tournament.Settings.TournamentImage);
-
-                                await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
-                                {
-                                    tournamentImageTexture = webTexture;
-                                    tournamentImage.texture = tournamentImageTexture ?? defaultTexture;
-                                });
-                            }
-                            catch (Exception e)
-                            {
-                                Logger.Error(e.Message);
-                                Logger.Error(e.StackTrace);
-                            }
-                        });
-                    }
+                    tournamentImage.texture = tournamentImageTexture != null ? tournamentImageTexture : Texture2D.whiteTexture;
+                    tournamentImage.color = tournamentImageTexture != null ? Color.white : Color.clear;
                 }
             }
-            else if (string.IsNullOrWhiteSpace(tournament.Settings.TournamentImage))
+            catch (Exception e)
             {
-                tournamentImage.color = Color.white;
+                Logger.Error(e.ToString());
+            }
+            finally
+            {
+                loadingImage = false;
             }
         }
     }
