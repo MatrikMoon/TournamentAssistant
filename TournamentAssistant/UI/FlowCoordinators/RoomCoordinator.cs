@@ -322,20 +322,18 @@ namespace TournamentAssistant.UI.FlowCoordinators
             Destroy(_teamSelection.screen.gameObject);
         }
 
-        private async void SongSelection_SongSelected(string levelId)
+        // level is already loaded here, no need to load it again (main thread only)
+        private void SongSelection_SongSelected(IBeatmapLevel loadedLevel)
         {
-            var loadedLevel = await SongUtils.LoadSong(levelId);
-
-            // async void: anything thrown past here would take the game down with it
-            if (loadedLevel == null || Match == null)
+            if (Match == null)
             {
-                Logger.Error($"Can't show {levelId}: {(loadedLevel == null ? "it failed to load" : "we're no longer in a match")}");
+                Logger.Error($"Can't show {loadedLevel.levelID}: we're no longer in a match");
                 return;
             }
 
-            await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
+            try
             {
-                // Load the song, then display the detail info
+                // Display the detail info
                 if (!_songDetail.isInViewControllerHierarchy)
                 {
                     PresentViewController(_songDetail, () =>
@@ -353,7 +351,11 @@ namespace TournamentAssistant.UI.FlowCoordinators
                     _songDetail.DisablePlayButton = true;
                     _songDetail.SetSelectedSong(loadedLevel, Match.SelectedMap);
                 }
-            });
+            }
+            catch (Exception e)
+            {
+                Logger.Error($"Can't show {loadedLevel.levelID}: {e.Message}");
+            }
         }
 
         protected async Task MatchCreated(Match match)
@@ -463,7 +465,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
                         DismissViewController(topViewController, immediately: true);
                     }
 
-                    SongSelection_SongSelected(level.levelID);
+                    SongSelection_SongSelected(level);
                 });
             }
         }

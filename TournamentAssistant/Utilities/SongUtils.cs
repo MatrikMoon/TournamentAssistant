@@ -16,8 +16,9 @@ namespace TournamentAssistant.Utilities
     public class SongUtils
     {
         private static BeatmapLevelsModel _beatmapLevelsModel;
-        private static CancellationTokenSource getLevelCancellationTokenSource;
-        private static CancellationTokenSource getStatusCancellationTokenSource;
+
+        // in-flight level loads (main thread only), shared by level id so concurrent loads don't cancel each other
+        private static readonly Dictionary<string, Task<BeatmapLevelsModel.GetBeatmapLevelResult?>> runningLevelLoads = new();
 
         public static List<IPreviewBeatmapLevel> masterLevelList;
 
@@ -143,11 +144,8 @@ namespace TournamentAssistant.Utilities
 
             if (additionalContentModel != null)
             {
-                getStatusCancellationTokenSource?.Cancel();
-                getStatusCancellationTokenSource = new CancellationTokenSource();
-
-                var token = getStatusCancellationTokenSource.Token;
-                return await additionalContentModel.GetLevelEntitlementStatusAsync(levelId, token) == AdditionalContentModel.EntitlementStatus.Owned;
+                // don't cancel concurrent dlc checks
+                return await additionalContentModel.GetLevelEntitlementStatusAsync(levelId, CancellationToken.None) == AdditionalContentModel.EntitlementStatus.Owned;
             }
 
             return false;
@@ -155,33 +153,51 @@ namespace TournamentAssistant.Utilities
 
         public static Task<BeatmapLevelsModel.GetBeatmapLevelResult?> GetLevelFromPreview(IPreviewBeatmapLevel level, BeatmapLevelsModel beatmapLevelsModel = null)
         {
-            return UnityMainThreadTaskScheduler.Factory.StartNew(async () =>
+            return UnityMainThreadTaskScheduler.Factory.StartNew(() =>
             {
-                beatmapLevelsModel = beatmapLevelsModel ?? Resources.FindObjectsOfTypeAll<BeatmapLevelsModel>().FirstOrDefault();
-
-                if (beatmapLevelsModel != null)
+                if (runningLevelLoads.TryGetValue(level.levelID, out var runningLoad))
                 {
-                    getLevelCancellationTokenSource?.Cancel();
-                    getLevelCancellationTokenSource = new CancellationTokenSource();
-
-                    var token = getLevelCancellationTokenSource.Token;
-
-                    BeatmapLevelsModel.GetBeatmapLevelResult? result = null;
-                    try
-                    {
-                        result = await beatmapLevelsModel.GetBeatmapLevelAsync(level.levelID, token);
-                    }
-                    catch (OperationCanceledException) { }
-
-                    if (result?.isError == true || result?.beatmapLevel == null)
-                    {
-                        return null; //Null out entirely in case of error
-                    }
-
-                    return result;
+                    return runningLoad;
                 }
-                return null;
+
+                var load = LoadLevel(level.levelID, beatmapLevelsModel);
+
+                if (!load.IsCompleted)
+                {
+                    runningLevelLoads[level.levelID] = load;
+                }
+
+                return load;
             }).Unwrap();
+        }
+
+        private static async Task<BeatmapLevelsModel.GetBeatmapLevelResult?> LoadLevel(string levelId, BeatmapLevelsModel beatmapLevelsModel)
+        {
+            try
+            {
+                beatmapLevelsModel ??= _beatmapLevelsModel ?? Resources.FindObjectsOfTypeAll<BeatmapLevelsModel>().FirstOrDefault();
+                if (beatmapLevelsModel == null)
+                {
+                    return null;
+                }
+
+                var result = await beatmapLevelsModel.GetBeatmapLevelAsync(levelId, CancellationToken.None);
+                if (result.isError || result.beatmapLevel == null)
+                {
+                    return null; //Null out entirely in case of error
+                }
+
+                return result;
+            }
+            catch (Exception e)
+            {
+                Logger.Error($"Failed to load {levelId}: {e.Message}");
+                return null;
+            }
+            finally
+            {
+                runningLevelLoads.Remove(levelId);
+            }
         }
 
         public static async void PlaySong(IPreviewBeatmapLevel level, BeatmapCharacteristicSO characteristic, BeatmapDifficulty difficulty, OverrideEnvironmentSettings overrideEnvironmentSettings = null, ColorScheme colorScheme = null, GameplayModifiers gameplayModifiers = null, PlayerSpecificSettings playerSettings = null, Action<StandardLevelScenesTransitionSetupDataSO, LevelCompletionResults> songFinishedCallback = null, Action<LevelScenesTransitionSetupDataSO, LevelCompletionResults> songRestartedCallback = null)
