@@ -989,9 +989,12 @@ namespace TA::Proto {
                             uint32_t subField = 0, subWire = 0;
                             while (!play.eof() && play.next(subField, subWire)) {
                                 std::vector<uint8_t> params;
+                                uint64_t countdown = 0;
                                 if (subField == 1 && subWire == kWireLength && play.readBytes(params)) {
                                     Reader paramReader(params);
                                     decodeGameplayParameters(paramReader, command.playSong);
+                                } else if (subField == 2 && subWire == kWireVarint && play.readVarint(countdown)) {
+                                    command.playSongCountdownMs = int32_t(countdown);
                                 } else {
                                     play.skip(subWire);
                                 }

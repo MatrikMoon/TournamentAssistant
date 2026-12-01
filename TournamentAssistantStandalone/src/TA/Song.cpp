@@ -377,7 +377,7 @@ namespace TA::Song {
             );
         }
 
-        void startLevel(GameplayParameters parameters, PlayFinishedCallback callback, bool reportSongFinished) {
+        void startLevel(GameplayParameters parameters, PlayFinishedCallback callback, bool reportSongFinished, int32_t countdownMs) {
             PaperLogger.info("startLevel levelId='{}' characteristic='{}' difficulty={} disablePause={} attempts={}", parameters.beatmap.levelId, parameters.beatmap.characteristic.serializedName, parameters.beatmap.difficulty, parameters.disablePause, parameters.attempts);
             auto* level = getLevelById(parameters.beatmap.levelId);
             if (!level) {
@@ -417,6 +417,8 @@ namespace TA::Song {
             AntiPause::reset();
             if (parameters.useSync) {
                 PaperLogger.info("Streamsync enabled: level will pause after GameCore is ready");
+            } else if (countdownMs > 0) {
+                PaperLogger.info("Countdown of {}ms enabled: level will pause after GameCore is ready", countdownMs);
             }
             if (parameters.disablePause) {
                 PaperLogger.info("Applying anti-pause: pause and continue disabled");
@@ -550,8 +552,11 @@ namespace TA::Song {
                 );
             }
             PaperLogger.info("StartStandardLevel returned");
+            // streamsync takes priority if both are set
             if (parameters.useSync) {
                 TA::StreamSync::begin();
+            } else if (countdownMs > 0) {
+                TA::StreamSync::beginCountdown(countdownMs);
             }
         }
     }
@@ -648,17 +653,17 @@ namespace TA::Song {
         }).detach();
     }
 
-    void playSong(GameplayParameters parameters, PlayFinishedCallback callback, bool reportSongFinished) {
-        PaperLogger.info("playSong levelId='{}' reportSongFinished={}", parameters.beatmap.levelId, reportSongFinished);
-        ensureDownloaded(parameters.beatmap.levelId, "", [parameters = std::move(parameters), callback = std::move(callback), reportSongFinished](bool success, std::string) {
+    void playSong(GameplayParameters parameters, PlayFinishedCallback callback, bool reportSongFinished, int32_t countdownMs) {
+        PaperLogger.info("playSong levelId='{}' reportSongFinished={} countdownMs={}", parameters.beatmap.levelId, reportSongFinished, countdownMs);
+        ensureDownloaded(parameters.beatmap.levelId, "", [parameters = std::move(parameters), callback = std::move(callback), reportSongFinished, countdownMs](bool success, std::string) {
             PaperLogger.info("playSong ensureDownloaded callback levelId='{}' success={}", parameters.beatmap.levelId, success);
             if (!success) {
                 if (callback) callback(PlayResult{.completed = false});
                 return;
             }
-            BSML::MainThreadScheduler::Schedule([parameters, callback, reportSongFinished] {
+            BSML::MainThreadScheduler::Schedule([parameters, callback, reportSongFinished, countdownMs] {
                 PaperLogger.info("playSong scheduled startLevel levelId='{}'", parameters.beatmap.levelId);
-                startLevel(parameters, callback, reportSongFinished);
+                startLevel(parameters, callback, reportSongFinished, countdownMs);
             });
         });
     }

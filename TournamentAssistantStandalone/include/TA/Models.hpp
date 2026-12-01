@@ -309,6 +309,7 @@ namespace TA {
         std::string tournamentId;
         std::vector<std::string> forwardTo;
         GameplayParameters playSong;
+        int32_t playSongCountdownMs = 0; // 0 starts normally, anything else shows a countdown before starting
         std::string discordAuthorize;
         GameplayModifierCommand modifier = GameplayModifierCommand::InvertColors;
         std::string streamSyncColor;
