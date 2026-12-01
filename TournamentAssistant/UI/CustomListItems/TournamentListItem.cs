@@ -27,6 +27,9 @@ namespace TournamentAssistant.UI.CustomListItems
         private RawImage tournamentImage;
         private Texture2D tournamentImageTexture;
 
+        [UIComponent("tournament-name-text")]
+        private TextMeshProUGUI tournamentNameText;
+
         [UIComponent("tournament-details-text")]
         private TextMeshProUGUI serverDetailsText;
 
@@ -38,6 +41,21 @@ namespace TournamentAssistant.UI.CustomListItems
             this.tournament = tournament;
             tournamentName = tournament.Settings.TournamentName;
             tournamentDetails = tournament.Server.Name ?? $"{tournament.Server.Address}:{tournament.Server.Port}";
+        }
+
+        [UIAction("#post-parse")]
+        private void ConfigureTextSizing()
+        {
+            EnableTextSizing(tournamentNameText);
+            EnableTextSizing(serverDetailsText);
+        }
+
+        private static void EnableTextSizing(TextMeshProUGUI text)
+        {
+            // Older BSML versions do not expose these TextMesh Pro settings in markup.
+            text.fontSizeMin = 1.25f;
+            text.fontSizeMax = text.fontSize;
+            text.enableAutoSizing = true;
         }
 
         [UIAction("refresh-visuals")]
