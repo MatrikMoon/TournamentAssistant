@@ -51,6 +51,9 @@ namespace TournamentAssistant.UI.ViewControllers
         private List<BeatmapCharacteristicSO> _beatmapCharacteristics = new();
         private CancellationTokenSource cancellationToken;
 
+        // bumped on song/difficulty change so stale async loads don't overwrite the current one
+        private int contentVersion;
+
         [UIComponent("level-details-rect")]
         public RectTransform levelDetailsRect;
 
@@ -134,51 +137,66 @@ namespace TournamentAssistant.UI.ViewControllers
             SetSelectedCharacteristic(null, selectedIndex);
         }
 
+        // main thread only
         public void UpdateContent()
         {
-            if (_selectedLevel != null)
+            if (_selectedLevel == null)
             {
-                songNameText.text = _selectedLevel.songName;
-                durationText.text = _selectedLevel.beatmapLevelData.audioClip.length.MinSecDurationText();
-                bpmText.text = Mathf.RoundToInt(_selectedLevel.beatsPerMinute).ToString();
+                return;
+            }
 
-                if (_selectedDifficultyBeatmap != null)
+            var level = _selectedLevel;
+            var difficultyBeatmap = _selectedDifficultyBeatmap;
+            var version = ++contentVersion;
+
+            var audioClip = level.beatmapLevelData?.audioClip;
+            var duration = audioClip != null ? audioClip.length : level.songDuration;
+
+            songNameText.text = level.songName;
+            durationText.text = duration.MinSecDurationText();
+            bpmText.text = Mathf.RoundToInt(level.beatsPerMinute).ToString();
+
+            npsText.text = "--";
+            njsText.text = "--";
+            jumpDistanceText.text = "--";
+            notesCountText.text = "--";
+            obstaclesCountText.text = "--";
+            bombsCountText.text = "--";
+
+            if (difficultyBeatmap == null)
+            {
+                return;
+            }
+
+            var njs = difficultyBeatmap.noteJumpMovementSpeed != 0
+                ? difficultyBeatmap.noteJumpMovementSpeed
+                : BeatmapDifficultyMethods.NoteJumpMovementSpeed(difficultyBeatmap.difficulty);
+            var jumpDistance = SongUtils.GetJumpDistance(level.beatsPerMinute, njs, difficultyBeatmap.noteJumpStartBeatOffset);
+            njsText.text = njs.ToString("0.0#");
+            jumpDistanceText.text = jumpDistance.ToString("0.0#");
+
+            LoadBeatmapStats(difficultyBeatmap, duration, version);
+        }
+
+        private async void LoadBeatmapStats(IDifficultyBeatmap difficultyBeatmap, float duration, int version)
+        {
+            try
+            {
+                var beatmapData = await difficultyBeatmap.GetBeatmapDataBasicInfoAsync();
+
+                if (version != contentVersion || beatmapData == null)
                 {
-                    Task.Run(async () =>
-                    {
-                        var beatmapData = await _selectedDifficultyBeatmap.GetBeatmapDataBasicInfoAsync();
-
-                        await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
-                        {
-                            var njs = 0f;
-                            if (_selectedDifficultyBeatmap.noteJumpMovementSpeed != 0)
-                            {
-                                njs = _selectedDifficultyBeatmap.noteJumpMovementSpeed;
-                            }
-                            else
-                            {
-                                njs = BeatmapDifficultyMethods.NoteJumpMovementSpeed(SelectedDifficulty);
-                            }
-
-                            var jumpDistance = SongUtils.GetJumpDistance(_selectedLevel.beatsPerMinute, njs, _selectedDifficultyBeatmap.noteJumpStartBeatOffset);
-                            npsText.text = (beatmapData.cuttableNotesCount / _selectedLevel.beatmapLevelData.audioClip.length).ToString("0.00");
-                            njsText.text = njs.ToString("0.0#");
-                            jumpDistanceText.text = jumpDistance.ToString("0.0#");
-                            notesCountText.text = beatmapData.cuttableNotesCount.ToString();
-                            obstaclesCountText.text = beatmapData.obstaclesCount.ToString();
-                            bombsCountText.text = beatmapData.bombsCount.ToString();
-                        });
-                    });
+                    return;
                 }
-                else
-                {
-                    npsText.text = "--";
-                    njsText.text = "--";
-                    jumpDistanceText.text = "--";
-                    notesCountText.text = "--";
-                    obstaclesCountText.text = "--";
-                    bombsCountText.text = "--";
-                }
+
+                npsText.text = duration > 0 ? (beatmapData.cuttableNotesCount / duration).ToString("0.00") : "--";
+                notesCountText.text = beatmapData.cuttableNotesCount.ToString();
+                obstaclesCountText.text = beatmapData.obstaclesCount.ToString();
+                bombsCountText.text = beatmapData.bombsCount.ToString();
+            }
+            catch (Exception e)
+            {
+                TournamentAssistantShared.Logger.Error($"Failed to load beatmap info for {difficultyBeatmap.level.levelID}: {e.Message}");
             }
         }
 
@@ -217,14 +235,31 @@ namespace TournamentAssistant.UI.ViewControllers
 
             SetControlData(_selectedLevel.beatmapLevelData.difficultyBeatmapSets.ToArray(), _playerDataModel.playerData.lastSelectedBeatmapCharacteristic);
 
-            Task.Run(async () =>
+            LoadCoverImage(beatmapLevel);
+        }
+
+        private async void LoadCoverImage(IBeatmapLevel beatmapLevel)
+        {
+            // cancel previous cover load so it can't overwrite the current one
+            cancellationToken?.Cancel();
+            cancellationToken = new CancellationTokenSource();
+            var token = cancellationToken.Token;
+
+            try
             {
-                await UnityMainThreadTaskScheduler.Factory.StartNew(async () =>
+                var coverImage = await beatmapLevel.GetCoverImageAsync(token);
+                if (token.IsCancellationRequested || coverImage == null)
                 {
-                    var coverImage = await beatmapLevel.GetCoverImageAsync(cancellationToken.Token);
-                    levelCoverImage.texture = coverImage.texture;
-                });
-            });
+                    return;
+                }
+
+                levelCoverImage.texture = coverImage.texture;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e)
+            {
+                TournamentAssistantShared.Logger.Error($"Failed to load cover for {beatmapLevel.levelID}: {e.Message}");
+            }
         }
 
         public void SetSelectedCharacteristic(string serializedName)
