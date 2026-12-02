@@ -44,8 +44,8 @@ pwsh ./scripts/build-deployment.ps1
 
 The script asks for:
 
-1. the public TA server URL, such as `https://server.ta.artemis.shyyluna.dev`;
-2. the release version, such as `1.4.0`;
+1. the public TA server URL, such as `https://server.tournamentassistant.net`;
+2. the release version, such as `1.5.0`;
 3. direct TLS or reverse-proxy deployment;
 4. whether to generate, import, or retain certificates.
 
@@ -78,8 +78,8 @@ Import production certificates and terminate TLS inside TA:
 
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://server.ta.artemis.shyyluna.dev \
-  -Version 1.4.0 \
+  -ServerUrl https://server.tournamentassistant.net \
+  -Version 1.5.0 \
   -DeploymentMode DirectTls \
   -CertificateMode Import \
   -CertificateImportPath /secure/ta-certificates
@@ -90,7 +90,7 @@ Generate local development certificates:
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
   -ServerUrl https://localhost \
-  -Version 1.4.0 \
+  -Version 1.5.0 \
   -DeploymentMode DirectTls \
   -CertificateMode Generate
 ```
@@ -99,8 +99,8 @@ Use a reverse proxy and retain existing `deployment/files` certificates:
 
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://server.ta.artemis.shyyluna.dev \
-  -Version 1.4.0 \
+  -ServerUrl https://server.tournamentassistant.net \
+  -Version 1.5.0 \
   -DeploymentMode ReverseProxy \
   -CertificateMode Keep
 ```
@@ -153,15 +153,15 @@ Build every PCVR target without touching the current branch:
 ```powershell
 pwsh ./scripts/build-pcvr.ps1 `
   -GameVersion All `
-  -PluginVersion 1.4.0 `
+  -PluginVersion 1.5.0 `
   -BeatSaberBaseDir 'O:\BSManager\BSInstances'
 ```
 
 Build one target or inspect its generated source without compiling:
 
 ```powershell
-pwsh ./scripts/build-pcvr.ps1 -GameVersion 1.40.8 -PluginVersion 1.4.0
-pwsh ./scripts/build-pcvr.ps1 -GameVersion 1.42.0 -PluginVersion 1.4.0 -NoBuild -KeepStage
+pwsh ./scripts/build-pcvr.ps1 -GameVersion 1.40.8 -PluginVersion 1.5.0
+pwsh ./scripts/build-pcvr.ps1 -GameVersion 1.42.0 -PluginVersion 1.5.0 -NoBuild -KeepStage
 ```
 
 Outputs are placed in `Artifacts/<plugin-version>/PCVR/`. The build explicitly disables copying DLLs into game installations. If a future common edit overlaps an old compatibility delta, the preparation step fails instead of silently producing a mixed-version DLL; update the compatibility adapter at that point.
@@ -171,7 +171,7 @@ The complete deployment build includes PCVR by default:
 ```powershell
 pwsh ./scripts/build-deployment.ps1 `
   -ServerUrl https://server.ta.example.com `
-  -Version 1.4.0 `
+  -Version 1.5.0 `
   -DeploymentMode DirectTls `
   -CertificateMode Keep `
   -PcvrGameVersion All `
@@ -343,11 +343,11 @@ Verify from another machine:
 
 ```bash
 openssl s_client \
-  -connect server.ta.artemis.shyyluna.dev:8675 \
-  -servername server.ta.artemis.shyyluna.dev </dev/null
+  -connect server.tournamentassistant.net:8675 \
+  -servername server.tournamentassistant.net </dev/null
 
-curl -I https://server.ta.artemis.shyyluna.dev:8678/swagger/index.html
-websocat wss://server.ta.artemis.shyyluna.dev:8676/live/u/7651234561789123
+curl -I https://server.tournamentassistant.net:8678/swagger/index.html
+websocat wss://server.tournamentassistant.net:8676/live/u/7651234561789123
 ```
 
 The WebSocket remains connected and silent until that platform ID publishes replay data.
@@ -366,10 +366,10 @@ Nginx example:
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name server.ta.artemis.shyyluna.dev;
+    server_name server.tournamentassistant.net;
 
-    ssl_certificate     /etc/letsencrypt/live/server.ta.artemis.shyyluna.dev/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/server.ta.artemis.shyyluna.dev/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/server.tournamentassistant.net/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/server.tournamentassistant.net/privkey.pem;
 
     location /api/ {
         proxy_pass http://127.0.0.1:8678;
@@ -396,9 +396,9 @@ server {
 Public endpoints become:
 
 ```text
-wss://server.ta.artemis.shyyluna.dev/live/u/PLATFORM_ID
-https://server.ta.artemis.shyyluna.dev/api/file/FILE_ID
-https://server.ta.artemis.shyyluna.dev/swagger/index.html
+wss://server.tournamentassistant.net/live/u/PLATFORM_ID
+https://server.tournamentassistant.net/api/file/FILE_ID
+https://server.tournamentassistant.net/swagger/index.html
 ```
 
 NPM needs one WebSocket-enabled proxy host forwarding `/` to 8676 and custom locations `/api/` and `/swagger/` forwarding to 8678. Do not configure NPM as an HTTP proxy for 8675.
@@ -407,7 +407,7 @@ NPM needs one WebSocket-enabled proxy host forwarding `/` to 8676 and custom loc
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
   -ServerUrl https://localhost \
-  -Version 1.4.0 \
+  -Version 1.5.0 \
   -DeploymentMode DirectTls \
   -CertificateMode Generate
 
