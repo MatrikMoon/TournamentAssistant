@@ -193,7 +193,8 @@ foreach ($target in $targets) {
                 ":(exclude)TournamentAssistant/manifest.json",
                 ":(exclude)TournamentAssistant/UI/FlowCoordinators/QualifierCoordinator.cs",
                 ":(exclude)TournamentAssistant/UI/FlowCoordinators/RoomCoordinator.cs",
-                ":(exclude)TournamentAssistant/Utilities/ImageDownloadManager.cs"
+                ":(exclude)TournamentAssistant/Utilities/ImageDownloadManager.cs",
+                ":(exclude)TournamentAssistant/UI/ViewControllers/SongDetail.cs"
             )
             $stageRelative = [IO.Path]::GetRelativePath($repoRoot, $stageRoot).Replace('\', '/')
             Invoke-Native $repoRoot "git" @("apply", "--directory=$stageRelative", "--whitespace=nowarn", $patchPath)
@@ -208,6 +209,26 @@ foreach ($target in $targets) {
             )) {
             Export-GitFile $target.Ref $file (Join-Path $stageRoot $file)
         }
+    }
+
+    # SongDetail owns both APIs; archived compatibility patches must not replace its fixes.
+    if ($target.Version -notin @("1.29.1", "1.34.2")) {
+        $projectPath = Join-Path $stageRoot "TournamentAssistant/TournamentAssistant.csproj"
+        $projectText = [IO.File]::ReadAllText($projectPath)
+        $projectText = $projectText.Replace("</DefineConstants>", ";TA_MODERN_BEATMAPS</DefineConstants>")
+        if ($projectText -notmatch '<Reference Include="MediaLoader"') {
+            $mediaReference = @(
+                '  <ItemGroup>'
+                '    <Reference Include="MediaLoader">'
+                '      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\MediaLoader.dll</HintPath>'
+                '      <Private>False</Private>'
+                '    </Reference>'
+                '  </ItemGroup>'
+                '</Project>'
+            ) -join "`n"
+            $projectText = [regex]::Replace($projectText, '</Project>\s*$', $mediaReference)
+        }
+        Set-Text $projectPath $projectText
     }
 
     Add-ReplayStreaming $stageRoot $target.Version
