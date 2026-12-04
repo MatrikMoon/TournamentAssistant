@@ -478,11 +478,10 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
     serverPort: string,
     tournamentId: string,
     gameplayParameters: GameplayParameters,
-    playerIds: string[],
-    countdownMs: number = 0
+    playerIds: string[]
   ) {
     await this.ensureConnectedToServer(serverAddress, serverPort);
-    return this._client.playSong(tournamentId, gameplayParameters, playerIds, countdownMs);
+    return this._client.playSong(tournamentId, gameplayParameters, playerIds);
   }
 
   public async sendReturnToMenuCommand(

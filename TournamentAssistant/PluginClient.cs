@@ -193,7 +193,7 @@ namespace TournamentAssistant
 
                     PlaySong?.Invoke(desiredLevel, desiredCharacteristic, desiredDifficulty, gameplayModifiers,
                         playerSettings, playerData.overrideEnvironmentSettings, colorScheme, playSong.GameplayParameters.ShowScoreboard,
-                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause, playSong.CountdownMs);
+                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause, playSong.GameplayParameters.CountdownMs);
                 }
                 else if (command.TypeCase == Command.TypeOneofCase.modify_gameplay)
                 {

@@ -143,13 +143,17 @@
   const onPlayWithCountdownClicked = async (countdownMs: number) => {
     results = [];
 
+    const parametersWithCountdown = {
+      ...nowPlayingSongInfo!.gameplayParameters!,
+      countdownMs,
+    };
+
     $taService.sendPlaySongCommand(
       serverAddress,
       serverPort,
       tournamentId,
-      nowPlayingSongInfo!.gameplayParameters!,
+      parametersWithCountdown,
       players.map((x) => x.guid),
-      countdownMs,
     );
   };
 

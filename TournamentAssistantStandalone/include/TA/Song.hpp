@@ -43,6 +43,6 @@ namespace TA::Song {
     void requestDetails(GameplayParameters parameters);
     bool isDownloaded(std::string const& levelId);
     void ensureDownloaded(std::string levelId, std::string customHostUrl, DownloadCallback callback);
-    void playSong(GameplayParameters parameters, PlayFinishedCallback callback = nullptr, bool reportSongFinished = true, int32_t countdownMs = 0);
+    void playSong(GameplayParameters parameters, PlayFinishedCallback callback = nullptr, bool reportSongFinished = true);
     void returnToMenu();
 }

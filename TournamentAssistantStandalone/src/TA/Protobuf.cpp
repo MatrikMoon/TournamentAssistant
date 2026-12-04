@@ -238,6 +238,7 @@ namespace TA::Proto {
             writeBool(out, 9, parameters.disableCustomNotesOnStream);
             writeBool(out, 10, parameters.useSync);
             writeInt(out, 11, parameters.target);
+            writeInt(out, 12, parameters.countdownMs);
             return out;
         }
 
@@ -572,6 +573,9 @@ namespace TA::Proto {
                         break;
                     case 11:
                         if (wire == kWireVarint && reader.readVarint(value)) parameters.target = int32_t(value); else reader.skip(wire);
+                        break;
+                    case 12:
+                        if (wire == kWireVarint && reader.readVarint(value)) parameters.countdownMs = int32_t(value); else reader.skip(wire);
                         break;
                     default:
                         reader.skip(wire);
@@ -989,12 +993,9 @@ namespace TA::Proto {
                             uint32_t subField = 0, subWire = 0;
                             while (!play.eof() && play.next(subField, subWire)) {
                                 std::vector<uint8_t> params;
-                                uint64_t countdown = 0;
                                 if (subField == 1 && subWire == kWireLength && play.readBytes(params)) {
                                     Reader paramReader(params);
                                     decodeGameplayParameters(paramReader, command.playSong);
-                                } else if (subField == 2 && subWire == kWireVarint && play.readVarint(countdown)) {
-                                    command.playSongCountdownMs = int32_t(countdown);
                                 } else {
                                     play.skip(subWire);
                                 }

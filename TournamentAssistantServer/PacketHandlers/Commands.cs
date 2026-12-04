@@ -86,15 +86,15 @@ namespace TournamentAssistantServer.PacketHandlers
             }
 
             // 0 means start normally, clamp anything shorter than min so we don't silently drop the command
-            var playSong = command.play_song;
-            if (playSong.CountdownMs < 0)
+            var gameplayParameters = command.play_song.GameplayParameters;
+            if (gameplayParameters.CountdownMs < 0)
             {
-                playSong.CountdownMs = 0;
+                gameplayParameters.CountdownMs = 0;
             }
-            else if (playSong.CountdownMs > 0 && playSong.CountdownMs < Constants.MIN_START_COUNTDOWN_MS)
+            else if (gameplayParameters.CountdownMs > 0 && gameplayParameters.CountdownMs < Constants.MIN_START_COUNTDOWN_MS)
             {
-                Logger.Warning($"Countdown of {playSong.CountdownMs}ms is below the minimum, using {Constants.MIN_START_COUNTDOWN_MS}ms instead");
-                playSong.CountdownMs = Constants.MIN_START_COUNTDOWN_MS;
+                Logger.Warning($"Countdown of {gameplayParameters.CountdownMs}ms is below the minimum, using {Constants.MIN_START_COUNTDOWN_MS}ms instead");
+                gameplayParameters.CountdownMs = Constants.MIN_START_COUNTDOWN_MS;
             }
 
             await TAServer.ForwardTo(packet.Command.ForwardToes.Select(Guid.Parse).ToArray(), Guid.Parse(packet.From), packet);

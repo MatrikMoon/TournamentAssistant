@@ -1062,7 +1062,7 @@ namespace TA {
                     }
                     setLocalPlayState(PlayState::InMenu);
                     notifyUi();
-                }, true, packet.command.playSongCountdownMs);
+                }, true);
             } else if (packet.command.kind == CommandKind::DiscordAuthorize) {
                 PaperLogger.warn("Server requested Discord authorization; BeatKhana game token was not accepted. Payload='{}'", packet.command.discordAuthorize);
                 connected_ = false;
