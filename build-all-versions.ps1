@@ -134,29 +134,6 @@ function Set-StagedBuildSettings([string]$Stage, [string]$Version, [hashtable]$C
         $copyTarget.SetAttribute("Condition", "false")
     }
 
-    $songDetail = Join-Path $Stage "TournamentAssistant/UI/ViewControllers/SongDetail.cs"
-    if ([version]$Version -ge [version]"1.39.1" -and
-        (Select-String -LiteralPath $songDetail -SimpleMatch "#if TA_MODERN_BEATMAPS" -Quiet)) {
-        foreach ($defineConstants in $xml.SelectNodes("//*[local-name()='DefineConstants']")) {
-            if (($defineConstants.InnerText -split ";") -notcontains "TA_MODERN_BEATMAPS") {
-                $defineConstants.InnerText += ";TA_MODERN_BEATMAPS"
-            }
-        }
-        if (-not $xml.SelectSingleNode("//*[local-name()='Reference'][@Include='MediaLoader']")) {
-            $namespace = $xml.DocumentElement.NamespaceURI
-            $itemGroup = $xml.CreateElement("ItemGroup", $namespace)
-            $reference = $xml.CreateElement("Reference", $namespace)
-            $reference.SetAttribute("Include", "MediaLoader")
-            $hintPath = $xml.CreateElement("HintPath", $namespace)
-            $hintPath.InnerText = '$(BeatSaberDir)\Beat Saber_Data\Managed\MediaLoader.dll'
-            $private = $xml.CreateElement("Private", $namespace)
-            $private.InnerText = "False"
-            [void]$reference.AppendChild($hintPath)
-            [void]$reference.AppendChild($private)
-            [void]$itemGroup.AppendChild($reference)
-            [void]$xml.DocumentElement.AppendChild($itemGroup)
-        }
-    }
     $xml.Save($project)
 
     $manifestPath = Join-Path $Stage "TournamentAssistant/manifest.json"
