@@ -19,6 +19,7 @@
 #include "GlobalNamespace/PlayerSettingsPanelController.hpp"
 #include "TMPro/TextAlignmentOptions.hpp"
 #include "TMPro/TextOverflowModes.hpp"
+#include "UnityEngine/CanvasGroup.hpp"
 #include "UnityEngine/GameObject.hpp"
 #include "UnityEngine/RectOffset.hpp"
 #include "UnityEngine/Object.hpp"
@@ -90,6 +91,7 @@ namespace {
     // SafePtrUnity lets cleanup skip dead menu objects on the way back.
     SafePtrUnity<HMUI::FlowCoordinator> roomSidePanelFlowCoordinator;
     SafePtrUnity<GlobalNamespace::GameplayModifiersPanelController> roomModifiersPanelController;
+    SafePtrUnity<GlobalNamespace::GameplaySetupViewController> roomGameplaySetupViewController;
     bool roomSidePanelVisible = false;
     bool roomModifierTogglesHidden = false;
 
@@ -164,29 +166,54 @@ namespace {
         return nullptr;
     }
 
-    void setRoomModifierTogglesActive(GlobalNamespace::GameplayModifiersPanelController* controller, bool active) {
-        if (!controller) return;
-        auto toggles = controller->__cordl_internal_get__gameplayModifierToggles();
-        PaperLogger.info("Setting room modifier toggles active={} count={}", active, toggles.size());
-        for (auto toggleRef : toggles) {
-            auto* toggle = toggleRef.ptr();
-            if (!toggle) continue;
-            auto name = Paper::StringConvert::from_utf16(toggle->get_name());
-            if (!active && name == "ProMode") continue;
-            if (auto* object = toggle->get_gameObject().ptr()) object->SetActive(active);
+    // hide/show modifier toggles without disabling their GameObject, since ModifiersCoreQuest clones them
+    // and disabled clones never run Awake (causing a null crash)
+    void setModifierToggleVisible(GlobalNamespace::GameplayModifierToggle* toggle, bool visible) {
+        if (!toggle) return;
+        auto* object = toggle->get_gameObject().ptr();
+        if (!object) return;
+
+        auto* canvasGroup = object->GetComponent<UnityEngine::CanvasGroup*>();
+        if (!canvasGroup) {
+            if (visible) return;
+            canvasGroup = object->AddComponent<UnityEngine::CanvasGroup*>();
         }
+        canvasGroup->set_alpha(visible ? 1.0f : 0.0f);
+        canvasGroup->set_interactable(visible);
+        canvasGroup->set_blocksRaycasts(visible);
+
+        // exclude hidden toggles from layout so remaining ones collapse
+        auto* layout = object->GetComponent<UnityEngine::UI::LayoutElement*>();
+        if (!layout && !visible) layout = object->AddComponent<UnityEngine::UI::LayoutElement*>();
+        if (layout) layout->set_ignoreLayout(!visible);
     }
 
     void hideRoomSidePanelModifiers(GlobalNamespace::GameplayModifiersPanelController* controller) {
         if (!controller || roomModifierTogglesHidden) return;
-        setRoomModifierTogglesActive(controller, false);
+        auto toggles = controller->__cordl_internal_get__gameplayModifierToggles();
+        PaperLogger.info("Hiding room modifier toggles count={}", toggles.size());
+        for (auto toggleRef : toggles) {
+            auto* toggle = toggleRef.ptr();
+            if (!toggle) continue;
+            auto name = Paper::StringConvert::from_utf16(toggle->get_name());
+            if (name == "ProMode") continue;
+            setModifierToggleVisible(toggle, false);
+        }
         roomModifierTogglesHidden = true;
     }
 
     void restoreRoomSidePanelModifiers() {
         if (!roomModifierTogglesHidden) return;
-        if (roomModifiersPanelController) {
-            setRoomModifierTogglesActive(roomModifiersPanelController.ptr(), true);
+
+        // restore all toggles in the panel including custom ones cloned while hidden
+        if (roomGameplaySetupViewController) {
+            auto toggles = roomGameplaySetupViewController->GetComponentsInChildren<GlobalNamespace::GameplayModifierToggle*>(true);
+            PaperLogger.info("Restoring room modifier toggles count={}", toggles.size());
+            for (auto* toggle : toggles) setModifierToggleVisible(toggle, true);
+        } else if (roomModifiersPanelController) {
+            for (auto toggleRef : roomModifiersPanelController->__cordl_internal_get__gameplayModifierToggles()) {
+                setModifierToggleVisible(toggleRef.ptr(), true);
+            }
         }
         roomModifierTogglesHidden = false;
     }
@@ -202,6 +229,7 @@ namespace {
         roomSidePanelVisible = false;
         roomSidePanelFlowCoordinator.clear();
         roomModifiersPanelController.clear();
+        roomGameplaySetupViewController.clear();
     }
 
     void showRoomSidePanel(TA::TournamentViewController* controller, TA::Map const& map) {
@@ -249,6 +277,7 @@ namespace {
         flowCoordinator->SetLeftScreenViewController(gameplaySetup, HMUI::ViewController::AnimationType::In);
         roomSidePanelFlowCoordinator = flowCoordinator;
         roomModifiersPanelController = modifiers;
+        roomGameplaySetupViewController = gameplaySetup;
         roomSidePanelVisible = true;
         hideRoomSidePanelModifiers(modifiers);
     }

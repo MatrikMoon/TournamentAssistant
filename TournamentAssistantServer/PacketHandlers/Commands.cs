@@ -85,6 +85,18 @@ namespace TournamentAssistantServer.PacketHandlers
                 }
             }
 
+            // 0 means start normally, clamp anything shorter than min so we don't silently drop the command
+            var gameplayParameters = command.play_song.GameplayParameters;
+            if (gameplayParameters.CountdownMs < 0)
+            {
+                gameplayParameters.CountdownMs = 0;
+            }
+            else if (gameplayParameters.CountdownMs > 0 && gameplayParameters.CountdownMs < Constants.MIN_START_COUNTDOWN_MS)
+            {
+                Logger.Warning($"Countdown of {gameplayParameters.CountdownMs}ms is below the minimum, using {Constants.MIN_START_COUNTDOWN_MS}ms instead");
+                gameplayParameters.CountdownMs = Constants.MIN_START_COUNTDOWN_MS;
+            }
+
             await TAServer.ForwardTo(packet.Command.ForwardToes.Select(Guid.Parse).ToArray(), Guid.Parse(packet.From), packet);
         }
 

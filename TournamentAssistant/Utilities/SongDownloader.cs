@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Threading.Tasks;
 using TournamentAssistant.Behaviors;
 using TournamentAssistantShared;
 using UnityEngine;
@@ -72,45 +73,53 @@ namespace TournamentAssistant.Utilities
                     songUrl = $"{customHostUrl}{hash.ToUpper()}.zip";
                 }
 
-                var www = UnityWebRequest.Get(songUrl);
-                www.SetRequestHeader("user-agent", Constants.NAME);
-                var asyncRequest = www.SendWebRequest();
-
-                // Give up if the download makes no progress for 15 seconds
-                var timeout = false;
-                var timeSinceProgress = 0f;
-                var lastProgress = 0f;
-
-                while (!asyncRequest.isDone)
+                byte[] zipData;
+                using (var www = UnityWebRequest.Get(songUrl))
                 {
-                    yield return null;
+                    www.SetRequestHeader("user-agent", Constants.NAME);
+                    var asyncRequest = www.SendWebRequest();
 
-                    if (lastProgress != asyncRequest.progress)
+                    var timeout = false;
+                    var timeSinceProgress = 0f;
+                    var lastProgress = 0f;
+
+                    while (!asyncRequest.isDone)
                     {
-                        lastProgress = asyncRequest.progress;
-                        timeSinceProgress = 0f;
-                        downloadProgressChanged?.Invoke(levelId, asyncRequest.progress);
-                    }
-                    else
-                    {
-                        timeSinceProgress += Time.deltaTime;
-                        if (timeSinceProgress >= 15f)
+                        yield return null;
+
+                        if (lastProgress != asyncRequest.progress)
                         {
-                            www.Abort();
-                            timeout = true;
-                            break;
+                            lastProgress = asyncRequest.progress;
+                            timeSinceProgress = 0f;
+                            downloadProgressChanged?.Invoke(levelId, asyncRequest.progress);
+                        }
+                        else
+                        {
+                            timeSinceProgress += Time.deltaTime;
+                            if (timeSinceProgress >= 15f)
+                            {
+                                www.Abort();
+                                timeout = true;
+                                break;
+                            }
                         }
                     }
+
+                    if (timeout || www.result != UnityWebRequest.Result.Success)
+                    {
+                        Logger.Error($"Error downloading song {hash}: {(timeout ? "timed out" : www.error)}");
+                        songDownloaded?.Invoke(levelId, false);
+                        yield break;
+                    }
+
+                    zipData = www.downloadHandler.data;
                 }
 
-                if (www.result == UnityWebRequest.Result.ConnectionError || www.result == UnityWebRequest.Result.ProtocolError || timeout)
-                {
-                    Logger.Error($"Error downloading song {hash}: {(timeout ? "timed out" : www.error)}");
-                    songDownloaded?.Invoke(levelId, false);
-                    yield break;
-                }
+                // extract off the main thread to avoid freezing the game
+                var extractTask = Task.Run(() => ExtractSong(zipData, customSongPath));
+                yield return new WaitUntil(() => extractTask.IsCompleted);
 
-                if (!ExtractSong(www.downloadHandler.data, customSongPath))
+                if (!extractTask.Result)
                 {
                     songDownloaded?.Invoke(levelId, false);
                     yield break;
@@ -127,7 +136,7 @@ namespace TournamentAssistant.Utilities
             return File.Exists(Path.Combine(customSongPath, "Info.dat")) || File.Exists(Path.Combine(customSongPath, "info.dat"));
         }
 
-        // Saves the downloaded zip into the song's folder and extracts it. Returns false if anything went wrong
+        // file I/O only, safe to run off the main thread
         private static bool ExtractSong(byte[] zipData, string customSongPath)
         {
             var zipPath = Path.Combine(customSongPath, Path.GetFileName(customSongPath) + ".zip");

@@ -44,8 +44,8 @@ pwsh ./scripts/build-deployment.ps1
 
 The script asks for:
 
-1. the public TA server URL, such as `https://server.ta.artemis.shyyluna.dev`;
-2. the release version, such as `1.4.0`;
+1. the public TA server URL, such as `https://server.tournamentassistant.net`;
+2. the release version, such as `1.5.0`;
 3. direct TLS or reverse-proxy deployment;
 4. whether to generate, import, or retain certificates.
 
@@ -70,7 +70,7 @@ Artifacts/<version>/TournamentAssistant-Standalone-<version>.qmod
 Artifacts/<version>/PCVR/
 ```
 
-Unlike the old `build-all-versions.ps1`, shared generation/build steps run once and PCVR builds never switch or merge branches.
+Shared client generation and UI build steps run once. Deployment calls `build-all-versions.ps1` to build PCVR separately from the version branches in isolated staging directories.
 
 ### Fully non-interactive examples
 
@@ -78,8 +78,8 @@ Import production certificates and terminate TLS inside TA:
 
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://server.ta.artemis.shyyluna.dev \
-  -Version 1.4.0 \
+  -ServerUrl https://server.tournamentassistant.net \
+  -Version 1.5.0 \
   -DeploymentMode DirectTls \
   -CertificateMode Import \
   -CertificateImportPath /secure/ta-certificates
@@ -90,7 +90,7 @@ Generate local development certificates:
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
   -ServerUrl https://localhost \
-  -Version 1.4.0 \
+  -Version 1.5.0 \
   -DeploymentMode DirectTls \
   -CertificateMode Generate
 ```
@@ -99,8 +99,8 @@ Use a reverse proxy and retain existing `deployment/files` certificates:
 
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://server.ta.artemis.shyyluna.dev \
-  -Version 1.4.0 \
+  -ServerUrl https://server.tournamentassistant.net \
+  -Version 1.5.0 \
   -DeploymentMode ReverseProxy \
   -CertificateMode Keep
 ```
@@ -120,21 +120,11 @@ Useful switches:
 -PcvrReferencesRoot    Root containing one reference directory per version
 ```
 
-## PCVR from one working branch
+## PCVR builds from version branches
 
-PCVR no longer needs the build script to check out, merge, or modify six branches. The supported targets are 1.29.1, 1.34.2, 1.39.1, 1.40.8, 1.41.1, and 1.42.0. Keep all new code on the current/master source. The builder combines that source with pinned, immutable compatibility deltas in disposable `.build/pcvr/<game-version>` directories.
+The supported targets are 1.29.1, 1.34.2, 1.39.1, 1.40.8, 1.41.1, and 1.42.0. The builder uses `master` for 1.29.1 and `ssl-tauri-discord-<version>` for the other targets. It prefers local branches and falls back to `origin` tracking refs. Fetch and update the refs you intend to release before building.
 
-The old branches are used only as historical inputs through pinned commit IDs. They are not checked out and do not need new commits. Preserve those objects in the repository (preferably with permanent tags) before deleting remote branches:
-
-```bash
-git tag pcvr-compat/base-1.29.1 fe54031472ffe947be442c947ab9f8c0fd08bfda
-git tag pcvr-compat/1.34.2 eb13a51ebdac0703dc77995edf75a8242a37d030
-git tag pcvr-compat/1.39.1 f67b16ce9cac10c89965e711849658ee6a1b4d19
-git tag pcvr-compat/1.40.8 461fc0c2de198dc68d93fe80d3af5919d3cb4784
-git tag pcvr-compat/1.41.1 5ba88060117bc6646d6f8b076d546f0c4076ff40
-git tag pcvr-compat/1.42.0 444319b0a3f178533e191d622c8b05ae201ad7ad
-git push origin 'refs/tags/pcvr-compat/*:refs/tags/pcvr-compat/*'
-```
+Use `-NoMerge` to build the exact version-branch commits. Omit it to combine the version branches with the current commit or a specific `-SourceBranch` in Git before staging the build. The plugin-only path uses committed sources and preserves tracked and untracked work in the checkout. Initialize the protobuf submodule and make sure the NuGet packages directory is available before compiling.
 
 On the Windows build host, either arrange full game installs as:
 
@@ -151,27 +141,30 @@ or create a reference-only root with the same version subdirectories and pass `-
 Build every PCVR target without touching the current branch:
 
 ```powershell
-pwsh ./scripts/build-pcvr.ps1 `
+pwsh ./build-all-versions.ps1 `
+  -SkipUi -NoMerge `
   -GameVersion All `
-  -PluginVersion 1.4.0 `
+  -PluginVersion 1.5.0 `
   -BeatSaberBaseDir 'O:\BSManager\BSInstances'
 ```
 
 Build one target or inspect its generated source without compiling:
 
 ```powershell
-pwsh ./scripts/build-pcvr.ps1 -GameVersion 1.40.8 -PluginVersion 1.4.0
-pwsh ./scripts/build-pcvr.ps1 -GameVersion 1.42.0 -PluginVersion 1.4.0 -NoBuild -KeepStage
+pwsh ./build-all-versions.ps1 -SkipUi -NoMerge -GameVersion 1.40.8 -PluginVersion 1.5.0
+pwsh ./build-all-versions.ps1 -NoMerge -GameVersion 1.42.0 -PluginVersion 1.5.0 -NoBuild
 ```
 
-Outputs are placed in `Artifacts/<plugin-version>/PCVR/`. The build explicitly disables copying DLLs into game installations. If a future common edit overlaps an old compatibility delta, the preparation step fails instead of silently producing a mixed-version DLL; update the compatibility adapter at that point.
+With `-PluginVersion`, the builder stamps that version into the plugin and writes DLLs to `Artifacts/<plugin-version>/PCVR/`. Without it, the version comes from each branch and DLLs go to `Artifacts/Plugin/`. The filenames use `TournamentAssistant_<game-version>.dll` in both cases. Use `-OutputDirectory` to choose a different PCVR folder. The builder replaces the DLLs it produces and preserves other artifacts and installed game plugins.
 
-The complete deployment build includes PCVR by default:
+`-NoBuild` prepares and retains sources without compiling or running the UI build. `-KeepStage` keeps the sources after a successful compile. Staged sources live under `.build/build-all-versions/<run>/<game-version>`. Builds that fail also retain their stage for inspection.
+
+The complete deployment build includes PCVR by default and carries the deployment server address and ports into each staged plugin:
 
 ```powershell
 pwsh ./scripts/build-deployment.ps1 `
   -ServerUrl https://server.ta.example.com `
-  -Version 1.4.0 `
+  -Version 1.5.0 `
   -DeploymentMode DirectTls `
   -CertificateMode Keep `
   -PcvrGameVersion All `
@@ -343,11 +336,11 @@ Verify from another machine:
 
 ```bash
 openssl s_client \
-  -connect server.ta.artemis.shyyluna.dev:8675 \
-  -servername server.ta.artemis.shyyluna.dev </dev/null
+  -connect server.tournamentassistant.net:8675 \
+  -servername server.tournamentassistant.net </dev/null
 
-curl -I https://server.ta.artemis.shyyluna.dev:8678/swagger/index.html
-websocat wss://server.ta.artemis.shyyluna.dev:8676/live/u/7651234561789123
+curl -I https://server.tournamentassistant.net:8678/swagger/index.html
+websocat wss://server.tournamentassistant.net:8676/live/u/7651234561789123
 ```
 
 The WebSocket remains connected and silent until that platform ID publishes replay data.
@@ -366,10 +359,10 @@ Nginx example:
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name server.ta.artemis.shyyluna.dev;
+    server_name server.tournamentassistant.net;
 
-    ssl_certificate     /etc/letsencrypt/live/server.ta.artemis.shyyluna.dev/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/server.ta.artemis.shyyluna.dev/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/server.tournamentassistant.net/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/server.tournamentassistant.net/privkey.pem;
 
     location /api/ {
         proxy_pass http://127.0.0.1:8678;
@@ -396,9 +389,9 @@ server {
 Public endpoints become:
 
 ```text
-wss://server.ta.artemis.shyyluna.dev/live/u/PLATFORM_ID
-https://server.ta.artemis.shyyluna.dev/api/file/FILE_ID
-https://server.ta.artemis.shyyluna.dev/swagger/index.html
+wss://server.tournamentassistant.net/live/u/PLATFORM_ID
+https://server.tournamentassistant.net/api/file/FILE_ID
+https://server.tournamentassistant.net/swagger/index.html
 ```
 
 NPM needs one WebSocket-enabled proxy host forwarding `/` to 8676 and custom locations `/api/` and `/swagger/` forwarding to 8678. Do not configure NPM as an HTTP proxy for 8675.
@@ -407,7 +400,7 @@ NPM needs one WebSocket-enabled proxy host forwarding `/` to 8676 and custom loc
 ```bash
 pwsh ./scripts/build-deployment.ps1 \
   -ServerUrl https://localhost \
-  -Version 1.4.0 \
+  -Version 1.5.0 \
   -DeploymentMode DirectTls \
   -CertificateMode Generate
 

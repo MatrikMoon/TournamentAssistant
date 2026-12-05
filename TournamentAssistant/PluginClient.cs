@@ -22,7 +22,7 @@ namespace TournamentAssistant
         public string CurrentMatch { get; set; }
 
         public event Func<BeatmapLevel, Task> DownloadedSong;
-        public event Func<BeatmapKey, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, Task> PlaySong;
+        public event Func<BeatmapKey, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, int, Task> PlaySong;
 
         protected override async Task Client_PacketReceived(Packet packet)
         {
@@ -75,7 +75,7 @@ namespace TournamentAssistant
                     BeatmapKey? desiredKey = null;
                     var playerData = await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
                     {
-                        desiredLevel = SongUtils.masterLevelList?.FirstOrDefault(x => x.levelID.ToUpper() == levelId);
+                        desiredLevel = SongUtils.GetLevelById(levelId);
                         if (desiredLevel != null)
                         {
                             desiredKey = desiredLevel.GetBeatmapKeys()
@@ -205,7 +205,7 @@ namespace TournamentAssistant
 
                     PlaySong?.Invoke(key, gameplayModifiers,
                         playerSettings, playerData.overrideEnvironmentSettings, colorScheme, playSong.GameplayParameters.ShowScoreboard,
-                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause);
+                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause, playSong.GameplayParameters.CountdownMs);
                 }
                 else if (command.TypeCase == Command.TypeOneofCase.modify_gameplay)
                 {
@@ -312,7 +312,7 @@ namespace TournamentAssistant
                     // failure instead of leaving the coordinator waiting for a response
                     async Task loadLevel()
                     {
-                        var level = SongUtils.masterLevelList.FirstOrDefault(x => x.levelID.ToUpper() == loadSong.LevelId.ToUpper());
+                        var level = SongUtils.GetLevelById(loadSong.LevelId);
                         if (level != null)
                         {
                             songDownloaded(level);
@@ -323,7 +323,7 @@ namespace TournamentAssistant
                         }
                     }
 
-                    if (SongUtils.masterLevelList.Any(x => x.levelID.ToUpper() == loadSong.LevelId.ToUpper()))
+                    if (SongUtils.GetLevelById(loadSong.LevelId) != null)
                     {
                         await loadLevel();
                     }

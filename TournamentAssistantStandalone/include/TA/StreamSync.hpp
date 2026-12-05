@@ -6,6 +6,8 @@
 
 namespace TA::StreamSync {
     void begin();
+    // pauses like streamsync, shows a countdown, and resumes at 0
+    void beginCountdown(int32_t countdownMs);
     void finish();
     void clear();
     void clearImmediate();
