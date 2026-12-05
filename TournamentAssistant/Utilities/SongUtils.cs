@@ -17,10 +17,21 @@ namespace TournamentAssistant.Utilities
     public class SongUtils
     {
         private static BeatmapLevelsModel _beatmapLevelsModel;
-        private static CancellationTokenSource getLevelCancellationTokenSource;
-        private static CancellationTokenSource getStatusCancellationTokenSource;
 
         public static List<BeatmapLevel> masterLevelList;
+
+        // index of masterLevelList by level id (case-insensitive), swapped as a whole on refresh
+        private static Dictionary<string, BeatmapLevel> levelsById = new(StringComparer.OrdinalIgnoreCase);
+
+        public static BeatmapLevel GetLevelById(string levelId)
+        {
+            if (string.IsNullOrEmpty(levelId))
+            {
+                return null;
+            }
+
+            return levelsById.TryGetValue(levelId, out var level) ? level : null;
+        }
 
         public static void OnEnable()
         {
@@ -81,12 +92,23 @@ namespace TournamentAssistant.Utilities
                 _beatmapLevelsModel = mainFlowCoordinator.GetField<BeatmapLevelsModel>("_beatmapLevelsModel");
             }
 
-            masterLevelList = new List<BeatmapLevel>();
-
+            var newLevelList = new List<BeatmapLevel>();
+            var newLevelsById = new Dictionary<string, BeatmapLevel>(StringComparer.OrdinalIgnoreCase);
             foreach (var pack in _beatmapLevelsModel.GetAllPacks())
             {
-                masterLevelList.AddRange(pack.AllBeatmapLevels());
+                foreach (var level in pack.AllBeatmapLevels())
+                {
+                    newLevelList.Add(level);
+                    // Keep the first occurrence if a level appears in multiple packs.
+                    if (!newLevelsById.ContainsKey(level.levelID))
+                    {
+                        newLevelsById.Add(level.levelID, level);
+                    }
+                }
             }
+
+            masterLevelList = newLevelList;
+            levelsById = newLevelsById;
 
             // This snippet helps me build the hardcoded list that ends up in OstHelper.cs
             /*var output = string.Join("\n", _beatmapLevelsModel.allLoadedBeatmapLevelPackCollection.beatmapLevelPacks.Select(x => $@"
@@ -148,11 +170,7 @@ namespace TournamentAssistant.Utilities
 
             if (beatmapLevelsModel != null)
             {
-                getStatusCancellationTokenSource?.Cancel();
-                getStatusCancellationTokenSource = new CancellationTokenSource();
-
-                var token = getStatusCancellationTokenSource.Token;
-                return await beatmapLevelsModel.entitlements.GetLevelEntitlementStatusAsync(levelId, token) == EntitlementStatus.Owned;
+                return await beatmapLevelsModel.entitlements.GetLevelEntitlementStatusAsync(levelId, CancellationToken.None) == EntitlementStatus.Owned;
             }
 
             return false;
@@ -160,7 +178,12 @@ namespace TournamentAssistant.Utilities
 
         public static async void PlaySong(BeatmapKey key, OverrideEnvironmentSettings overrideEnvironmentSettings = null, ColorScheme colorScheme = null, bool playerOverrideLightshowColors = false, GameplayModifiers gameplayModifiers = null, PlayerSpecificSettings playerSettings = null, Action<StandardLevelScenesTransitionSetupDataSO, LevelCompletionResults> songFinishedCallback = null, Action<LevelScenesTransitionSetupDataSO, LevelCompletionResults> songRestartedCallback = null)
         {
-            var level = masterLevelList.FirstOrDefault(x => x.levelID.ToUpper() == key.levelId.ToUpper());
+            var level = GetLevelById(key.levelId);
+            if (level == null)
+            {
+                Logger.Warning($"Could not find {key.levelId} in the level list");
+                return;
+            }
 
             if (await HasDLCLevel(key.levelId))
             {

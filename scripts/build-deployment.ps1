@@ -180,6 +180,7 @@ function Configure-Certificates([string]$Mode, [string]$ImportPath, [string]$Hos
 }
 
 function Write-ServerConfig([string]$HostName, [string]$Mode, [int]$PublicWebsocketPort) {
+    New-Item -ItemType Directory -Force -Path $deploymentFiles | Out-Null
     $path = Join-Path $deploymentFiles "serverConfig.json"
     if (Test-Path $path) { $config = Get-Content $path -Raw | ConvertFrom-Json }
     else { $config = [pscustomobject]@{} }
@@ -238,7 +239,6 @@ function Stamp-Sources([string]$HostName, [string]$ReleaseVersion, [int]$Version
     Set-Regex "TournamentAssistantClient/src/constants.ts" 'masterApiPort = "[^"]+"' "masterApiPort = `"$PublicApiPort`""
     Set-Regex "TournamentAssistantClient/src/constants.ts" 'version = "[^"]+"' "version = `"$ReleaseVersion`""
     Set-Regex "TournamentAssistantClient/src/constants.ts" 'versionCode = \d+' "versionCode = $VersionCode"
-    Set-Regex "TournamentAssistantClient/src/scraper.ts" 'MASTER_ADDRESS = "[^"]+"' "MASTER_ADDRESS = `"$HostName`""
     Set-JsonVersion "TournamentAssistantClient/package.json" @("version") $ReleaseVersion
     Set-JsonVersion "TournamentAssistantProtos/Scripts/package.json" @("version") $ReleaseVersion
     Set-JsonVersion "TournamentAssistantUI/package.json" @("version") $ReleaseVersion
@@ -252,7 +252,7 @@ $ServerUrl = Read-Required "TA server URL (for example https://server.example.co
 if ($ServerUrl -notmatch '^[a-zA-Z][a-zA-Z0-9+.-]*://') { $ServerUrl = "https://$ServerUrl" }
 $serverUri = [Uri]$ServerUrl
 if (-not $serverUri.Host) { throw "Server URL has no hostname: $ServerUrl" }
-$Version = Read-Required "Release version (for example 1.4.0)" $Version
+$Version = Read-Required "Release version (for example 1.5.0)" $Version
 if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw "Version must be major.minor.patch" }
 $versionCode = [int]$Matches[1] * 1000 + [int]$Matches[2] * 100 + [int]$Matches[3] * 10
 
@@ -348,10 +348,12 @@ if (-not $SkipStandalone) {
 if (-not $SkipPcvr) {
     Write-Section "Building PCVR compatibility matrix"
     $pcvrArguments = @(
-        "-NoLogo", "-NoProfile", "-File", (Join-Path $repoRoot "scripts/build-pcvr.ps1"),
+        "-NoLogo", "-NoProfile", "-File", (Join-Path $repoRoot "build-all-versions.ps1"),
         "-RepoRoot", $repoRoot,
+        "-SkipUi", "-NoMerge", "-UseDeploymentSettings",
         "-GameVersion", $PcvrGameVersion,
         "-PluginVersion", $Version,
+        "-OutputDirectory", (Join-Path $artifactDir "PCVR"),
         "-BeatSaberBaseDir", $BeatSaberBaseDir
     )
     if ($PcvrReferencesRoot) { $pcvrArguments += @("-ReferencesRoot", $PcvrReferencesRoot) }

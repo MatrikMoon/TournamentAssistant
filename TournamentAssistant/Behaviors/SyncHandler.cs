@@ -13,6 +13,9 @@ namespace TournamentAssistant.Behaviors
     {
         public static SyncHandler Instance { get; set; }
 
+        // set before adding component to use countdown instead of waiting for streamsync
+        public static int CountdownMs { get; set; }
+
         private PauseMenuManager pauseMenuManager;
 
         private string oldLevelText;
@@ -20,6 +23,8 @@ namespace TournamentAssistant.Behaviors
 
         private bool pauseWasPreviouslyAllowed = true;
         private bool continueAfterPauseWasPreviouslyAllowed = true;
+
+        private int countdownMs;
 
         void Awake()
         {
@@ -31,6 +36,9 @@ namespace TournamentAssistant.Behaviors
 
             pauseMenuManager = Resources.FindObjectsOfTypeAll<PauseMenuManager>().First();
 
+            countdownMs = CountdownMs;
+            CountdownMs = 0;
+
             StartCoroutine(PauseOnStart());
         }
 
@@ -39,7 +47,7 @@ namespace TournamentAssistant.Behaviors
             yield return AntiPause.WaitCanPause();
 
             pauseWasPreviouslyAllowed = AntiPause.AllowPause;
-            continueAfterPauseWasPreviouslyAllowed = AntiPause.AllowPause;
+            continueAfterPauseWasPreviouslyAllowed = AntiPause.AllowContinueAfterPause;
 
             AntiPause.Pause();
             AntiPause.AllowPause = false;
@@ -59,8 +67,46 @@ namespace TournamentAssistant.Behaviors
             levelBar.GetField<TextMeshProUGUI>("_difficultyText").gameObject.SetActive(false);
             oldLevelText = levelBar.GetField<TextMeshProUGUI>("_songNameText").text;
             oldAuthorText = levelBar.GetField<TextMeshProUGUI>("_authorNameText").text;
-            levelBar.GetField<TextMeshProUGUI>("_songNameText").text = Plugin.GetLocalized("please_wait");
-            levelBar.GetField<TextMeshProUGUI>("_authorNameText").text = Plugin.GetLocalized("setting_up_synchronized_streams");
+
+            if (countdownMs > 0)
+            {
+                levelBar.GetField<TextMeshProUGUI>("_authorNameText").text = Plugin.GetLocalized("get_ready");
+                yield return Countdown(levelBar.GetField<TextMeshProUGUI>("_songNameText"));
+            }
+            else
+            {
+                levelBar.GetField<TextMeshProUGUI>("_songNameText").text = Plugin.GetLocalized("please_wait");
+                levelBar.GetField<TextMeshProUGUI>("_authorNameText").text = Plugin.GetLocalized("setting_up_synchronized_streams");
+            }
+        }
+
+        private IEnumerator Countdown(TextMeshProUGUI countdownText)
+        {
+            // game is paused here so use realtime instead of game time
+            var endTime = Time.realtimeSinceStartup + countdownMs / 1000f;
+            var startingIn = Plugin.GetLocalized("starting_in");
+            var lastShownSeconds = -1;
+
+            while (true)
+            {
+                var remaining = endTime - Time.realtimeSinceStartup;
+                if (remaining <= 0)
+                {
+                    break;
+                }
+
+                var seconds = Mathf.CeilToInt(remaining);
+                if (seconds != lastShownSeconds)
+                {
+                    lastShownSeconds = seconds;
+                    countdownText.text = $"{startingIn} {seconds}";
+                }
+
+                yield return null;
+            }
+
+            Resume();
+            Destroy();
         }
 
         public void Resume()

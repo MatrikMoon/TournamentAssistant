@@ -1,10 +1,17 @@
-﻿#pragma warning disable CS0649
+#pragma warning disable CS0649
 #pragma warning disable IDE0044
 using BeatSaberMarkupLanguage.Attributes;
 using BeatSaberMarkupLanguage.ViewControllers;
 using HMUI;
+using TournamentAssistantShared.Utilities;
 using IPA.Utilities.Async;
+#if TA_MODERN_BEATMAPS
 using BGLib.Polyglot;
+using SelectedBeatmapLevel = BeatmapLevel;
+#else
+using Polyglot;
+using SelectedBeatmapLevel = IBeatmapLevel;
+#endif
 using SongCore;
 using System;
 using System.Collections.Generic;
@@ -13,46 +20,59 @@ using System.Threading;
 using System.Threading.Tasks;
 using TMPro;
 using TournamentAssistant.Utilities;
+using TournamentAssistantShared.Models;
 using UnityEngine;
 using UnityEngine.UI;
-using TournamentAssistantShared.Models;
 
 namespace TournamentAssistant.UI.ViewControllers
 {
     internal class SongDetail : BSMLAutomaticViewController
     {
+#if TA_MODERN_BEATMAPS
         public event Action<BeatmapKey> KeyChanged;
         public event Action<BeatmapKey, BeatmapLevel> PlayPressed;
         public event Action<BeatmapKey, BeatmapLevel> PracticePressed;
+#else
+        public event Action<IDifficultyBeatmap> DifficultyBeatmapChanged;
+        public event Action<IBeatmapLevel, BeatmapCharacteristicSO, BeatmapDifficulty> PlayPressed;
+        public event Action<IBeatmapLevel, BeatmapCharacteristicSO, BeatmapDifficulty> PracticePressed;
+#endif
 
         public bool DisableCharacteristicControl { get; set; }
         public bool DisableDifficultyControl { get; set; }
 
         private bool _disablePlayButton = false;
-        public bool DisablePlayButton
-        {
-            get
-            {
+        public bool DisablePlayButton {
+            get {
                 return _disablePlayButton;
             }
 
-            set
-            {
+            set {
                 _disablePlayButton = value;
 
                 buttonsRect?.gameObject.SetActive(!value);
             }
         }
 
-        private BeatmapLevel _selectedLevel;
+        private SelectedBeatmapLevel _selectedLevel;
+#if TA_MODERN_BEATMAPS
         private BeatmapKey? _selectedKey;
-
-        private BeatmapDifficulty SelectedDifficulty { get { return _selectedKey?.difficulty ?? BeatmapDifficulty.ExpertPlus; } }
-        private BeatmapCharacteristicSO SelectedCharacteristic { get { return _selectedKey?.beatmapCharacteristic; } }
+        private BeatmapDifficulty SelectedDifficulty => _selectedKey?.difficulty ?? BeatmapDifficulty.ExpertPlus;
+        private BeatmapCharacteristicSO SelectedCharacteristic => _selectedKey?.beatmapCharacteristic;
+#else
+        private IDifficultyBeatmap _selectedDifficultyBeatmap;
+        private BeatmapDifficulty SelectedDifficulty => _selectedDifficultyBeatmap?.difficulty ?? BeatmapDifficulty.ExpertPlus;
+        private BeatmapCharacteristicSO SelectedCharacteristic => _selectedDifficultyBeatmap?.parentDifficultyBeatmapSet.beatmapCharacteristic;
+#endif
+        private BeatmapDifficulty[] _availableDifficulties = Array.Empty<BeatmapDifficulty>();
+        private CancellationTokenSource statsCancellation;
 
         private PlayerDataModel _playerDataModel;
         private List<BeatmapCharacteristicSO> _beatmapCharacteristics = new();
         private CancellationTokenSource cancellationToken;
+
+        // bumped on song/difficulty change so stale async loads don't overwrite the current one
+        private int contentVersion;
 
         [UIComponent("level-details-rect")]
         public RectTransform levelDetailsRect;
@@ -122,127 +142,239 @@ namespace TournamentAssistant.UI.ViewControllers
             maskImage.color = new Color(0f, 0f, 0f, 0.25f);
         }
 
-        public void SetControlData(BeatmapKey[] keys, BeatmapCharacteristicSO selectedBeatmapCharacteristic)
+        private void SetControlData(BeatmapCharacteristicSO selectedBeatmapCharacteristic)
         {
             _beatmapCharacteristics.Clear();
-            var keyList = new List<BeatmapKey>(keys);
-            keyList.Sort((BeatmapKey a, BeatmapKey b) => a.beatmapCharacteristic.sortingOrder.CompareTo(b.beatmapCharacteristic.sortingOrder));
-            _beatmapCharacteristics.AddRange(keyList.Select(x => x.beatmapCharacteristic));
-
-            var itemArray = keyList.Select(key => new IconSegmentedControl.DataItem(key.beatmapCharacteristic.icon, Localization.Get(key.beatmapCharacteristic.descriptionLocalizationKey))).ToArray();
-            var selectedIndex = Math.Max(0, keyList.FindIndex(x => x.beatmapCharacteristic == selectedBeatmapCharacteristic));
-
-            characteristicControl.SetData(itemArray);
-            characteristicControl.SelectCellWithNumber(selectedIndex);
-            SetSelectedCharacteristic(null, selectedIndex);
+#if TA_MODERN_BEATMAPS
+            var characteristics = _selectedLevel.GetCharacteristics();
+#else
+            var characteristics = _selectedLevel.beatmapLevelData.difficultyBeatmapSets.Select(x => x.beatmapCharacteristic);
+#endif
+            // A modern BeatmapKey is one difficulty, not one characteristic.
+            _beatmapCharacteristics.AddRange(characteristics.Distinct().OrderBy(x => x.sortingOrder));
+            characteristicControl.SetData(_beatmapCharacteristics.Select(x =>
+                new IconSegmentedControl.DataItem(x.icon, Localization.Get(x.descriptionLocalizationKey))).ToArray());
+            var index = Math.Max(0, _beatmapCharacteristics.IndexOf(selectedBeatmapCharacteristic));
+            characteristicControl.SelectCellWithNumber(index);
+            SetSelectedCharacteristic(null, index);
         }
 
+        // Called on the Unity main thread. Each selection owns its async result.
         public void UpdateContent()
         {
-            if (_selectedLevel != null)
+            statsCancellation?.Cancel();
+            statsCancellation?.Dispose();
+            statsCancellation = new CancellationTokenSource();
+            var token = statsCancellation.Token;
+            var version = ++contentVersion;
+            ResetStats();
+            if (_selectedLevel == null) return;
+
+            var level = _selectedLevel;
+            songNameText.text = level.songName;
+            SetDuration(level.songDuration);
+            bpmText.text = Mathf.RoundToInt(level.beatsPerMinute).ToString();
+#if TA_MODERN_BEATMAPS
+            if (_selectedKey is not BeatmapKey key) return;
+            var basicData = level.GetDifficultyBeatmapData(key.beatmapCharacteristic, key.difficulty);
+            if (basicData == null) return;
+            SetJumpInfo(basicData.noteJumpMovementSpeed, basicData.noteJumpStartBeatOffset);
+            if (level.hasPrecalculatedData)
             {
-                songNameText.text = _selectedLevel.songName;
-
-                var duration = TimeSpan.FromSeconds(_selectedLevel.songDuration);
-
-                static string FormatDuration(TimeSpan duration)
-                {
-                    if (duration.Hours > 0)
-                    {
-                        return duration.ToString(@"hh\:mm\:ss");
-                    }
-                    else if (duration.Minutes > 0)
-                    {
-                        return duration.ToString(@"mm\:ss");
-                    }
-                    else
-                    {
-                        return duration.ToString(@"ss");
-                    }
-                }
-
-                durationText.text = FormatDuration(duration);
-                bpmText.text = Mathf.RoundToInt(_selectedLevel.beatsPerMinute).ToString();
-
-                if (_selectedKey != null)
-                {
-                    var beatmapData = _selectedLevel.beatmapBasicData[(_selectedKey.Value.beatmapCharacteristic, _selectedKey.Value.difficulty)];
-
-                    var njs = 0f;
-                    if (beatmapData.noteJumpMovementSpeed != 0)
-                    {
-                        njs = beatmapData.noteJumpMovementSpeed;
-                    }
-                    else
-                    {
-                        njs = BeatmapDifficultyMethods.NoteJumpMovementSpeed(SelectedDifficulty, 0f, false);
-                    }
-
-                    var jumpDistance = SongUtils.GetJumpDistance(_selectedLevel.beatsPerMinute, njs, beatmapData.noteJumpStartBeatOffset);
-                    npsText.text = (beatmapData.notesCount / _selectedLevel.songDuration).ToString("0.00");
-                    njsText.text = njs.ToString("0.0#");
-                    jumpDistanceText.text = jumpDistance.ToString("0.0#");
-                    notesCountText.text = beatmapData.notesCount.ToString();
-                    obstaclesCountText.text = beatmapData.obstaclesCount.ToString();
-                    bombsCountText.text = beatmapData.bombsCount.ToString();
-                }
-                else
-                {
-                    npsText.text = "--";
-                    njsText.text = "--";
-                    jumpDistanceText.text = "--";
-                    notesCountText.text = "--";
-                    obstaclesCountText.text = "--";
-                    bombsCountText.text = "--";
-                }
+                SetStats(basicData.notesCount, basicData.obstaclesCount, basicData.bombsCount, level.songDuration);
             }
+            else
+            {
+                LoadBeatmapStats(level, key, version, token);
+            }
+#else
+            var difficultyBeatmap = _selectedDifficultyBeatmap;
+            if (difficultyBeatmap == null) return;
+            var audioClip = level.beatmapLevelData?.audioClip;
+            var duration = audioClip != null ? audioClip.length : level.songDuration;
+            SetDuration(duration);
+            SetJumpInfo(difficultyBeatmap.noteJumpMovementSpeed, difficultyBeatmap.noteJumpStartBeatOffset);
+            LoadBeatmapStats(difficultyBeatmap, duration, version, token);
+#endif
         }
 
+        private void ResetStats()
+        {
+            npsText.text = notesCountText.text = obstaclesCountText.text = bombsCountText.text = "--";
+            njsText.text = jumpDistanceText.text = "--";
+        }
+
+        private void SetDuration(float duration)
+        {
+            if (duration <= 0 || float.IsNaN(duration) || float.IsInfinity(duration))
+            {
+                durationText.text = "--";
+                return;
+            }
+#if TA_MODERN_BEATMAPS
+            var time = TimeSpan.FromSeconds(duration);
+            durationText.text = time.ToString(time.Hours > 0 ? @"hh\:mm\:ss"
+                : time.Minutes > 0 ? @"mm\:ss" : @"ss");
+#else
+            durationText.text = duration.MinSecDurationText();
+#endif
+        }
+
+        private void SetStats(int notes, int walls, int bombs, float duration)
+        {
+            notesCountText.text = notes.ToString();
+            obstaclesCountText.text = walls.ToString();
+            bombsCountText.text = bombs.ToString();
+            npsText.text = duration > 0 && !float.IsInfinity(duration) && !float.IsNaN(duration)
+                ? (notes / duration).ToString("0.00") : "--";
+            SetDuration(duration);
+        }
+
+        private void SetJumpInfo(float njs, float offset)
+        {
+            if (njs <= 0) njs = BeatmapDifficultyMethods.NoteJumpMovementSpeed(SelectedDifficulty, 0f, false);
+            njsText.text = njs.ToString("0.0#");
+            jumpDistanceText.text = _selectedLevel.beatsPerMinute > 0
+                ? SongUtils.GetJumpDistance(_selectedLevel.beatsPerMinute, njs, offset).ToString("0.0#") : "--";
+        }
+
+#if TA_MODERN_BEATMAPS
+        private async void LoadBeatmapStats(BeatmapLevel level, BeatmapKey key, int version, CancellationToken token)
+        {
+            try
+            {
+                // Match StandardLevelDetailView: custom-map metadata contains zero counts.
+                // Its injected loaders also cover OST/DLC entitlement and data versions.
+                var nativeView = Resources.FindObjectsOfTypeAll<StandardLevelDetailView>()
+                    .FirstOrDefault(x => x.GetField<BeatmapLevelsModel>("_beatmapLevelsModel") != null);
+                if (nativeView == null) throw new InvalidOperationException("The game map-data loaders are not available");
+                var levels = nativeView.GetField<BeatmapLevelsModel>("_beatmapLevelsModel");
+                var entitlements = nativeView.GetField<BeatmapLevelsEntitlementModel>("_beatmapLevelsEntitlementModel");
+                var dataLoader = nativeView.GetField<BeatmapDataLoader>("_beatmapDataLoader");
+                var audioLoader = nativeView.GetField<AudioClipAsyncLoader>("_audioClipAsyncLoader");
+                var dataVersion = await entitlements.GetLevelDataVersionAsync(key.levelId, token);
+                token.ThrowIfCancellationRequested();
+                var result = await levels.LoadBeatmapLevelDataAsync(key.levelId, dataVersion, token);
+                token.ThrowIfCancellationRequested();
+                if (result.isError || result.beatmapLevelData == null)
+                    throw new InvalidOperationException("The selected beatmap data could not be loaded");
+
+                var info = await dataLoader.LoadBasicBeatmapDataAsync(result.beatmapLevelData, key);
+                token.ThrowIfCancellationRequested();
+                if (info == null) throw new InvalidOperationException("The selected difficulty has no beatmap data");
+
+                var duration = level.songDuration;
+                var clip = await audioLoader.LoadSong(result.beatmapLevelData);
+                try
+                {
+                    if (clip != null) duration = clip.length;
+                }
+                finally
+                {
+                    if (clip != null) audioLoader.UnloadSong(result.beatmapLevelData);
+                }
+                await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
+                {
+                    if (this && !token.IsCancellationRequested && version == contentVersion)
+                        SetStats(info.cuttableNotesCount, info.obstaclesCount, info.bombsCount, duration);
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e)
+            {
+                TournamentAssistantShared.Logger.Error($"Failed to load beatmap info for {key.levelId}: {e.Message}");
+            }
+        }
+#else
+        private async void LoadBeatmapStats(IDifficultyBeatmap beatmap, float duration, int version, CancellationToken token)
+        {
+            try
+            {
+                var info = await beatmap.GetBeatmapDataBasicInfoAsync();
+                await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
+                {
+                    if (this && !token.IsCancellationRequested && version == contentVersion && info != null)
+                        SetStats(info.cuttableNotesCount, info.obstaclesCount, info.bombsCount, duration);
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e)
+            {
+                TournamentAssistantShared.Logger.Error($"Failed to load beatmap info for {beatmap.level.levelID}: {e.Message}");
+            }
+        }
+#endif
+
+#if TA_MODERN_BEATMAPS
         public void SetSelectedSong(Map map)
         {
-            var selectedLevel = SongUtils.masterLevelList.FirstOrDefault(x => x.levelID.ToUpper() == map.GameplayParameters.Beatmap.LevelId.ToUpper());
-
-            buttonsRect.gameObject.SetActive(!DisablePlayButton);
-
-            controlsRect.gameObject.SetActive(true);
+            var selectedLevel = SongUtils.GetLevelById(map.GameplayParameters.Beatmap.LevelId);
+#else
+        public void SetSelectedSong(IBeatmapLevel selectedLevel, Map map)
+        {
+#endif
+            statsCancellation?.Cancel();
+            cancellationToken?.Cancel();
+            ++contentVersion;
+            _availableDifficulties = Array.Empty<BeatmapDifficulty>();
+#if TA_MODERN_BEATMAPS
+            _selectedKey = null;
+#else
+            _selectedDifficultyBeatmap = null;
+#endif
+            _selectedLevel = selectedLevel;
+            ResetStats();
+            levelCoverImage.texture = null;
+            buttonsRect.gameObject.SetActive(!DisablePlayButton && selectedLevel != null);
+            controlsRect.gameObject.SetActive(selectedLevel != null);
             charactertisticControlBlocker.gameObject.SetActive(DisableCharacteristicControl);
             difficultyControlBlocker.gameObject.SetActive(DisableDifficultyControl);
-
-            SetBeatmapLevel(selectedLevel, map.GameplayParameters.Beatmap.Characteristic.SerializedName, map.GameplayParameters.Beatmap.Difficulty);
+            if (selectedLevel == null)
+            {
+                cancellationToken?.Cancel();
+                songNameText.text = map.GameplayParameters.Beatmap.Name ?? "Map unavailable";
+                durationText.text = bpmText.text = "--";
+                UpdateContent();
+                return;
+            }
+            var characteristic = map.GameplayParameters.Beatmap.Characteristic?.SerializedName;
+            var difficulty = (BeatmapDifficulty)map.GameplayParameters.Beatmap.Difficulty;
+#if TA_MODERN_BEATMAPS
+            _selectedKey = SongUtils.GetClosestDifficultyPreferLower(selectedLevel, difficulty, characteristic);
+#else
+            _selectedDifficultyBeatmap = SongUtils.GetClosestDifficultyPreferLower(selectedLevel, difficulty, characteristic);
+#endif
+            SetControlData(SelectedCharacteristic);
+            LoadCoverImage(selectedLevel);
         }
 
-        private void SetBeatmapLevel(BeatmapLevel beatmapLevel, string preferredCharacteristic = null, int? preferredDifficulty = null)
+        private async void LoadCoverImage(SelectedBeatmapLevel beatmapLevel)
         {
-            _selectedLevel = beatmapLevel;
+            // cancel previous cover load so it can't overwrite the current one
+            cancellationToken?.Cancel();
+            cancellationToken?.Dispose();
+            cancellationToken = new CancellationTokenSource();
+            var token = cancellationToken.Token;
 
-            if (preferredCharacteristic != null && preferredDifficulty != null)
+            try
             {
-                _selectedKey = SongUtils.GetClosestDifficultyPreferLower(beatmapLevel, (BeatmapDifficulty)preferredDifficulty.Value, preferredCharacteristic);
-            }
-            else if (beatmapLevel.GetBeatmapKeys().Any(x => x.beatmapCharacteristic == _playerDataModel.playerData.lastSelectedBeatmapCharacteristic))
-            {
-                _selectedKey = SongUtils.GetClosestDifficultyPreferLower(beatmapLevel, _playerDataModel.playerData.lastSelectedBeatmapDifficulty, _playerDataModel.playerData.lastSelectedBeatmapCharacteristic.serializedName);
-            }
-            else if (beatmapLevel.GetBeatmapKeys().Count() > 0)
-            {
-                _selectedKey = SongUtils.GetClosestDifficultyPreferLower(beatmapLevel, _playerDataModel.playerData.lastSelectedBeatmapDifficulty, beatmapLevel.GetBeatmapKeys().First().beatmapCharacteristic.serializedName);
-            }
-
-            UpdateContent();
-
-            _playerDataModel.playerData.SetLastSelectedBeatmapCharacteristic(_selectedKey.Value.beatmapCharacteristic);
-            _playerDataModel.playerData.SetLastSelectedBeatmapDifficulty(_selectedKey.Value.difficulty);
-
-            SetControlData(_selectedLevel.GetBeatmapKeys().ToArray(), _playerDataModel.playerData.lastSelectedBeatmapCharacteristic);
-
-            Task.Run(async () =>
-            {
-                await UnityMainThreadTaskScheduler.Factory.StartNew(async () =>
+#if TA_MODERN_BEATMAPS
+                var coverImage = await beatmapLevel.previewMediaData.GetCoverSpriteAsync();
+#else
+                var coverImage = await beatmapLevel.GetCoverImageAsync(token);
+#endif
+                if (!this || token.IsCancellationRequested || coverImage == null)
                 {
-                    var coverImage = await beatmapLevel.previewMediaData.GetCoverSpriteAsync();
-                    levelCoverImage.texture = coverImage.texture;
-                });
-            });
+                    return;
+                }
+
+                levelCoverImage.texture = coverImage.texture;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e)
+            {
+                TournamentAssistantShared.Logger.Error($"Failed to load cover for {beatmapLevel.levelID}: {e.Message}");
+            }
         }
 
         public void SetSelectedCharacteristic(string serializedName)
@@ -279,83 +411,84 @@ namespace TournamentAssistant.UI.ViewControllers
                 return;
             }
 
-            _playerDataModel.playerData.SetLastSelectedBeatmapCharacteristic(_beatmapCharacteristics[index]);
-
-            var difficulties = _selectedLevel.GetDifficulties(_beatmapCharacteristics[index]);
-            var closestDifficulty = _selectedKey is BeatmapKey selectedKey && selectedKey.beatmapCharacteristic == _beatmapCharacteristics[index]
-                ? selectedKey
-                : SongUtils.GetClosestDifficultyPreferLower(_selectedLevel, _playerDataModel.playerData.lastSelectedBeatmapDifficulty, _beatmapCharacteristics[index].serializedName);
-
+            var characteristic = _beatmapCharacteristics[index];
+#if TA_MODERN_BEATMAPS
+            _availableDifficulties = _selectedLevel.GetDifficulties(characteristic).OrderBy(x => x).ToArray();
+            var closest = _selectedKey is BeatmapKey current && current.beatmapCharacteristic == characteristic
+                ? current : SongUtils.GetClosestDifficultyPreferLower(_selectedLevel,
+                    _playerDataModel.playerData.lastSelectedBeatmapDifficulty, characteristic.serializedName);
+            var desiredDifficulty = closest.difficulty;
+#else
+            _availableDifficulties = _selectedLevel.beatmapLevelData.GetDifficultyBeatmapSet(characteristic)
+                .difficultyBeatmaps.Select(x => x.difficulty).OrderBy(x => x).ToArray();
+            var closest = SelectedCharacteristic == characteristic ? _selectedDifficultyBeatmap
+                : SongUtils.GetClosestDifficultyPreferLower(_selectedLevel,
+                    _playerDataModel.playerData.lastSelectedBeatmapDifficulty, characteristic.serializedName);
+            var desiredDifficulty = closest.difficulty;
+#endif
+            _playerDataModel.playerData.SetLastSelectedBeatmapCharacteristic(characteristic);
             var extraData = Collections.GetCustomLevelSongData(Collections.GetCustomLevelHash(_selectedLevel.levelID));
-            if (extraData != null)
+            var labels = _availableDifficulties.Select(difficulty =>
             {
-                string[] difficultyLabels = new string[difficulties.Count()];
-
-                var extraDifficulties = extraData._difficulties.Where(x => x._beatmapCharacteristicName == _beatmapCharacteristics[index].serializedName || x._beatmapCharacteristicName == _beatmapCharacteristics[index].characteristicNameLocalizationKey);
-
-                for (int i = 0; i < difficulties.Count(); i++)
-                {
-                    var customDiff = extraDifficulties.FirstOrDefault(x => x._difficulty == difficulties.ElementAt(i));
-                    if (customDiff != null && !string.IsNullOrEmpty(customDiff._difficultyLabel)) difficultyLabels[i] = customDiff._difficultyLabel;
-                    else difficultyLabels[i] = difficulties.ElementAt(i).ToString().Replace("Plus", "+");
-                }
-
-                difficultyControl.SetTexts(difficultyLabels);
-            }
-            else difficultyControl.SetTexts(difficulties.Select(x => x.ToString().Replace("Plus", "+")).ToArray());
-
-            var diffIndex = Array.FindIndex(difficulties.ToArray(), x => x == closestDifficulty.difficulty);
-
-            difficultyControl.SelectCellWithNumber(diffIndex);
-            SetSelectedDifficulty(null, diffIndex);
+                var custom = extraData?._difficulties.FirstOrDefault(x => x._difficulty == difficulty &&
+                    (x._beatmapCharacteristicName == characteristic.serializedName ||
+                     x._beatmapCharacteristicName == characteristic.characteristicNameLocalizationKey));
+                return !string.IsNullOrEmpty(custom?._difficultyLabel)
+                    ? custom._difficultyLabel : difficulty.ToString().Replace("Plus", "+");
+            }).ToArray();
+            difficultyControl.SetTexts(labels);
+            var difficultyIndex = Array.IndexOf(_availableDifficulties, desiredDifficulty);
+            if (difficultyIndex < 0) return;
+            difficultyControl.SelectCellWithNumber(difficultyIndex);
+            SetSelectedDifficulty(null, difficultyIndex);
         }
 
         public void SetSelectedDifficulty(int difficulty)
         {
-            var difficultyIndex = Array.FindIndex(
-                    _selectedLevel
-                        .GetDifficulties(
-                            _playerDataModel
-                                .playerData
-                                .lastSelectedBeatmapCharacteristic
-                        )
-                        .ToArray(),
-                    x => x == (BeatmapDifficulty)difficulty
-                );
-
-            if (difficultyIndex > -1)
-            {
-                difficultyControl.SelectCellWithNumber(difficultyIndex);
-                SetSelectedDifficulty(null, difficultyIndex);
-            }
+            var index = Array.IndexOf(_availableDifficulties, (BeatmapDifficulty)difficulty);
+            if (index < 0) return;
+            difficultyControl.SelectCellWithNumber(index);
+            SetSelectedDifficulty(null, index);
         }
 
         [UIAction("difficulty-selected")]
         public void SetSelectedDifficulty(TextSegmentedControl _, int index)
         {
-            var difficulties = _selectedLevel.GetDifficulties(_playerDataModel.playerData.lastSelectedBeatmapCharacteristic);
-
-            if (index >= 0 && index < difficulties.Count())
-            {
-                _selectedKey = _selectedLevel.GetBeatmapKeys().FirstOrDefault(x => x.beatmapCharacteristic == _playerDataModel.playerData.lastSelectedBeatmapCharacteristic && x.difficulty == difficulties.ElementAt(index));
-                _playerDataModel.playerData.SetLastSelectedBeatmapDifficulty(_selectedKey.Value.difficulty);
-
-                UpdateContent();
-
-                KeyChanged?.Invoke(_selectedKey.Value);
-            }
+            if (_selectedLevel == null || index < 0 || index >= _availableDifficulties.Length) return;
+            var characteristic = _playerDataModel.playerData.lastSelectedBeatmapCharacteristic;
+            var difficulty = _availableDifficulties[index];
+#if TA_MODERN_BEATMAPS
+            _selectedKey = new BeatmapKey(_selectedLevel.levelID, characteristic, difficulty);
+#else
+            _selectedDifficultyBeatmap = _selectedLevel.beatmapLevelData.GetDifficultyBeatmap(characteristic, difficulty);
+#endif
+            _playerDataModel.playerData.SetLastSelectedBeatmapDifficulty(difficulty);
+            UpdateContent();
+#if TA_MODERN_BEATMAPS
+            KeyChanged?.Invoke(_selectedKey.Value);
+#else
+            DifficultyBeatmapChanged?.Invoke(_selectedDifficultyBeatmap);
+#endif
         }
 
         [UIAction("play-pressed")]
         public void PlayClicked()
         {
-            PlayPressed?.Invoke(_selectedKey.Value, _selectedLevel);
+#if TA_MODERN_BEATMAPS
+            if (_selectedLevel != null && _selectedKey.HasValue) PlayPressed?.Invoke(_selectedKey.Value, _selectedLevel);
+#else
+            if (_selectedDifficultyBeatmap != null) PlayPressed?.Invoke(_selectedLevel, SelectedCharacteristic, SelectedDifficulty);
+#endif
         }
 
         [UIAction("practice-pressed")]
         public void PracticeClicked()
         {
-            PracticePressed?.Invoke(_selectedKey.Value, _selectedLevel);
+#if TA_MODERN_BEATMAPS
+            if (_selectedLevel != null && _selectedKey.HasValue) PracticePressed?.Invoke(_selectedKey.Value, _selectedLevel);
+#else
+            if (_selectedDifficultyBeatmap != null) PracticePressed?.Invoke(_selectedLevel, SelectedCharacteristic, SelectedDifficulty);
+#endif
         }
     }
 }
