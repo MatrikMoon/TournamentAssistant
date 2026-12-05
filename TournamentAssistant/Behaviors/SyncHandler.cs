@@ -47,7 +47,7 @@ namespace TournamentAssistant.Behaviors
             yield return AntiPause.WaitCanPause();
 
             pauseWasPreviouslyAllowed = AntiPause.AllowPause;
-            continueAfterPauseWasPreviouslyAllowed = AntiPause.AllowPause;
+            continueAfterPauseWasPreviouslyAllowed = AntiPause.AllowContinueAfterPause;
 
             AntiPause.Pause();
             AntiPause.AllowPause = false;

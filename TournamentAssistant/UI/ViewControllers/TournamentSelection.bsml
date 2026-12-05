@@ -11,12 +11,17 @@
       </horizontal>
       <stack pref-width='36' pref-height='10'>
         <img id='bg' ignore-layout='true' />
-        <horizontal min-width='36' pad-left='1' pad-right='1' child-expand-height='false'>
-          <vertical min-width='34'>
-            <text text='~tournament-name' font-size='4' align='Left'/>
-            <text text='~tournament-details' id='tournament-details-text' font-size='2.8' align='Left'/>
-          </vertical>
-        </horizontal>
+        <!-- Text uses the row's dimensions instead of contributing its preferred size to the layout. -->
+        <bg>
+          <text text='~tournament-name' id='tournament-name-text' font-size='4' align='Left'
+                anchor-min-x='0' anchor-max-x='1' anchor-min-y='0.4' anchor-max-y='1'
+                size-delta-x='-2' size-delta-y='0'
+                word-wrapping='true' overflow-mode='Masking'/>
+          <text text='~tournament-details' id='tournament-details-text' font-size='2.8' align='Left'
+                anchor-min-x='0' anchor-max-x='1' anchor-min-y='0' anchor-max-y='0.4'
+                size-delta-x='-2' size-delta-y='0'
+                word-wrapping='false' overflow-mode='Masking'/>
+        </bg>
       </stack>
     </horizontal>
   </custom-list>
