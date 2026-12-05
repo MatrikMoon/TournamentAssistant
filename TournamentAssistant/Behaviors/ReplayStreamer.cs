@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -411,17 +412,29 @@ namespace TournamentAssistant.Behaviors
         private static ReplayVector3 Vector(Vector3 v) => new ReplayVector3 { X = v.x, Y = v.y, Z = v.z };
         private static ReplayColor Color(UnityEngine.Color c) => new ReplayColor { R = c.r, G = c.g, B = c.b, A = c.a };
         private static bool IsBomb(NoteData data) => data.gameplayType == NoteData.GameplayType.Bomb;
+        // cache reflection lookups (including misses) since some of these run every frame
+        private static readonly ConcurrentDictionary<(Type, string), MemberInfo> _memberCache = new();
         private static object GetMember(object target, params string[] names)
         {
             if (target == null) return null;
-            for (var type = target.GetType(); type != null; type = type.BaseType)
-                foreach (var name in names)
-                {
-                    var field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (field != null) return field.GetValue(target);
-                    var property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (property != null) return property.GetValue(target, null);
-                }
+            var targetType = target.GetType();
+            foreach (var name in names)
+            {
+                var member = _memberCache.GetOrAdd((targetType, name), key => FindMember(key.Item1, key.Item2));
+                if (member is FieldInfo field) return field.GetValue(target);
+                if (member is PropertyInfo property) return property.GetValue(target, null);
+            }
+            return null;
+        }
+        private static MemberInfo FindMember(Type type, string name)
+        {
+            for (; type != null; type = type.BaseType)
+            {
+                var field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (field != null) return field;
+                var property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (property != null) return property;
+            }
             return null;
         }
         private static int GetInt(object target, params string[] names) => ConvertValue(GetMember(target, names), 0);

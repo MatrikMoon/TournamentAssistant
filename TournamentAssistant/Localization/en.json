@@ -52,5 +52,7 @@
 	"tournament_selection": "Tournament Selection",
 	"tournament_list": "Tournament List",
 	"gathering_tournament_list": "Gathering Tournament List...",
+	"get_ready": "Get ready",
+	"starting_in": "Starting in",
 	"failed_to_get_tournaments": "Failed to get tournaments. Check your internet connection"
 }

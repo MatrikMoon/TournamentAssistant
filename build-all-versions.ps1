@@ -133,6 +133,7 @@ function Set-StagedBuildSettings([string]$Stage, [string]$Version, [hashtable]$C
     foreach ($copyTarget in $xml.SelectNodes("/*[local-name()='Project']/*[local-name()='Target'][@Name='CopyOutputToDestinationFolder']")) {
         $copyTarget.SetAttribute("Condition", "false")
     }
+
     $xml.Save($project)
 
     $manifestPath = Join-Path $Stage "TournamentAssistant/manifest.json"

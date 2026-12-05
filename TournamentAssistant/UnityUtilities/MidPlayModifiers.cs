@@ -1,7 +1,9 @@
 ﻿using HarmonyLib;
 using IPA.Config.Data;
 using IPA.Utilities;
+using IPA.Utilities.Async;
 using Libraries.HM.HMLib.VR;
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using TournamentAssistantShared;
@@ -210,7 +212,7 @@ namespace TournamentAssistant.UnityUtilities
                 _saberColorsNeedSwitching = false;
 
                 // Note the extra 50ms subtraction to ensure the sabers swap before the first switched note
-                Task.Delay((int)((noteData.time - _audioSyncTimeController.songTime) * 1000) - 100).ContinueWith(t => SwapSaberColors());
+                ScheduleSaberColorSwap(noteData.time);
             }
             return true;
         }
@@ -254,7 +256,7 @@ namespace TournamentAssistant.UnityUtilities
                 _saberColorsNeedSwitching = false;
 
                 // Note the extra 50ms subtraction to ensure the sabers swap before the first switched note
-                Task.Delay((int)((sliderNoteData.time - _audioSyncTimeController.songTime) * 1000) - 100).ContinueWith(t => SwapSaberColors());
+                ScheduleSaberColorSwap(sliderNoteData.time);
             }
 
             return true;
@@ -273,6 +275,15 @@ namespace TournamentAssistant.UnityUtilities
                     node = XRNode.RightHand;
                 }
             }
+        }
+
+        static void ScheduleSaberColorSwap(float noteTime)
+        {
+            // clamp to >= 0 since negative values throw or wait forever
+            var delay = Math.Max(0, (int)((noteTime - _audioSyncTimeController.songTime) * 1000) - 100);
+
+            // dispatch back to main thread to touch sabers
+            Task.Delay(delay).ContinueWith(t => UnityMainThreadTaskScheduler.Factory.StartNew(SwapSaberColors));
         }
 
         // Moon's note: if this saber Type swapping doesn't work, we can patch HandleCut and swap it there
