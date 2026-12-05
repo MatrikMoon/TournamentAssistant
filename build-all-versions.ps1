@@ -17,9 +17,20 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+
+function Resolve-RepoPath([string]$Path) {
+    Push-Location -LiteralPath $repoRoot
+    try {
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    }
+    finally {
+        Pop-Location
+    }
+}
+
 $artifactsRoot = Join-Path $repoRoot "Artifacts"
 $pluginArtifactsDir = if ($OutputDirectory) {
-    [IO.Path]::GetFullPath($OutputDirectory, $repoRoot)
+    Resolve-RepoPath $OutputDirectory
 } elseif ($PluginVersion) {
     Join-Path $artifactsRoot "$PluginVersion/PCVR"
 } else {
@@ -97,7 +108,7 @@ function Resolve-VersionCommit([string]$Branch) {
 function Resolve-References([string]$Version) {
     foreach ($root in @($ReferencesRoot, $BeatSaberBaseDir)) {
         if (-not $root) { continue }
-        $candidate = Join-Path ([IO.Path]::GetFullPath($root, $repoRoot)) $Version
+        $candidate = Join-Path (Resolve-RepoPath $root) $Version
         if ((Test-Path -LiteralPath (Join-Path $candidate "Beat Saber_Data/Managed") -PathType Container) -and
             (Test-Path -LiteralPath (Join-Path $candidate "Plugins") -PathType Container)) {
             return (Resolve-Path -LiteralPath $candidate).Path
@@ -140,7 +151,8 @@ function Set-StagedBuildSettings([string]$Stage, [string]$Version, [hashtable]$C
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     $manifest.gameVersion = $Version
     if ($PluginVersion) { $manifest.version = $PluginVersion }
-    $manifest | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+    $manifestJson = $manifest | ConvertTo-Json -Depth 30
+    [IO.File]::WriteAllText($manifestPath, $manifestJson + [Environment]::NewLine)
 
     if ($Constants.Count -gt 0) {
         $constantsPath = Join-Path $Stage "TournamentAssistantShared/Constants.cs"
@@ -306,7 +318,7 @@ try {
 
         $beatSaberDir = Resolve-References $version
         $packageLink = Join-Path $stage "packages"
-        $linkType = if ($IsWindows) { "Junction" } else { "SymbolicLink" }
+        $linkType = if ($IsWindows -or $PSVersionTable.PSEdition -eq "Desktop") { "Junction" } else { "SymbolicLink" }
         New-Item -ItemType $linkType -Path $packageLink -Target $packages | Out-Null
         $packageLinks += $packageLink
         $project = Join-Path $stage "TournamentAssistant/TournamentAssistant.csproj"
