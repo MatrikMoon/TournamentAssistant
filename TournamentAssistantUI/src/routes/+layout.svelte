@@ -110,7 +110,9 @@
 
   onMount(async () => {
     // On program start, attempt to remove TAUpdater.exe
-    await invoke("delete_updater");
+    if ("__TAURI_IPC__" in window) {
+      await invoke("delete_updater");
+    }
   });
 </script>
 

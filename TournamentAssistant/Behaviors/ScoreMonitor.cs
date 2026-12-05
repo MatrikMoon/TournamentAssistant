@@ -32,6 +32,7 @@ namespace TournamentAssistant.Behaviors
 
         private int _scoreUpdateFrequency = 30;
         private int _timeSinceLastScoreCheck = 0;
+        private int _combo = 0;
 
         // Trackers
         private RealtimeScore _score = new RealtimeScore();
@@ -70,7 +71,7 @@ namespace TournamentAssistant.Behaviors
                 _score.SongStartTime = _songStartTime;
                 _score.Score = _scoreController.multipliedScore;
                 _score.ScoreWithModifiers = _scoreController.modifiedScore;
-                _score.Combo = _comboController.GetField<int>("_combo");
+                _score.Combo = _combo;
                 _score.Accuracy = accuracy;
                 _score.SongPosition = _audioTimeSyncController.songTime;
                 _score.MaxScore = _scoreController.immediateMaxPossibleMultipliedScore;
@@ -81,8 +82,9 @@ namespace TournamentAssistant.Behaviors
                 {
                     // NOTE: We don't needa be blasting the entire server
                     // with score updates. This update will only go out to other
-                    // players in the current match and the other associated users
-                    _scoreSender.Enqueue(audience, _score);
+                    // players in the current match and the other associated users.
+                    // copy before sending on background thread
+                    _scoreSender.Enqueue(audience, CopyScore(_score));
                     // Logger.Warning($"Score sent to: ({string.Join(",", audience)})");
 
                     _lastUpdatedScore.Score = _score.Score;
@@ -126,6 +128,7 @@ namespace TournamentAssistant.Behaviors
             beatmapObjectManager.noteWasCutEvent += BeatmapObjectManager_noteWasCutEvent;
             _scoreController.scoringForNoteFinishedEvent += ScoreController_scoringForNoteFinishedEvent;
             headObstacleInteration.headDidEnterObstaclesEvent += HeadObstacleInteration_enterObstacle;
+            _comboController.comboDidChangeEvent += ComboController_comboDidChangeEvent;
 
             // Set inital tracker values
             _score.LeftHand = new ScoreTrackerHand();
@@ -139,7 +142,48 @@ namespace TournamentAssistant.Behaviors
             _score.UserGuid = Client.StateManager.GetSelfGuid();
             _score.Timestamp = _songStartTime;
             _score.SongStartTime = _songStartTime;
-            _scoreSender.Enqueue(audience, _score);
+            _scoreSender.Enqueue(audience, CopyScore(_score));
+        }
+
+        private static RealtimeScore CopyScore(RealtimeScore score)
+        {
+            return new RealtimeScore
+            {
+                UserGuid = score.UserGuid,
+                Score = score.Score,
+                ScoreWithModifiers = score.ScoreWithModifiers,
+                MaxScore = score.MaxScore,
+                MaxScoreWithModifiers = score.MaxScoreWithModifiers,
+                Combo = score.Combo,
+                PlayerHealth = score.PlayerHealth,
+                Accuracy = score.Accuracy,
+                SongPosition = score.SongPosition,
+                NotesMissed = score.NotesMissed,
+                BadCuts = score.BadCuts,
+                BombHits = score.BombHits,
+                WallHits = score.WallHits,
+                MaxCombo = score.MaxCombo,
+                LeftHand = CopyHand(score.LeftHand),
+                RightHand = CopyHand(score.RightHand),
+                Timestamp = score.Timestamp,
+                SongStartTime = score.SongStartTime,
+            };
+        }
+
+        private static ScoreTrackerHand CopyHand(ScoreTrackerHand hand)
+        {
+            if (hand == null)
+            {
+                return null;
+            }
+
+            return new ScoreTrackerHand
+            {
+                Hit = hand.Hit,
+                Miss = hand.Miss,
+                BadCut = hand.BadCut,
+                AvgCuts = hand.AvgCuts?.ToArray(),
+            };
         }
 
         private bool AreScoresDifferent(RealtimeScore score1, RealtimeScore score2)
@@ -233,38 +277,41 @@ namespace TournamentAssistant.Behaviors
                     // We have to check if this is greater than 0 because of sliders
                     if (cutCountForHand[0] > 0)
                     {
-                        _score.LeftHand.AvgCuts[0] = totalScoresForHand[0] / cutCountForHand[0];
+                        _score.LeftHand.AvgCuts[0] = (float)totalScoresForHand[0] / cutCountForHand[0];
                     }
                     if (cutCountForHand[1] > 0)
                     {
-                        _score.LeftHand.AvgCuts[1] = totalScoresForHand[1] / cutCountForHand[1];
+                        _score.LeftHand.AvgCuts[1] = (float)totalScoresForHand[1] / cutCountForHand[1];
                     }
                     if (cutCountForHand[2] > 0)
                     {
-                        _score.LeftHand.AvgCuts[2] = totalScoresForHand[2] / cutCountForHand[2];
+                        _score.LeftHand.AvgCuts[2] = (float)totalScoresForHand[2] / cutCountForHand[2];
                     }
                 }
                 else if (goodCut.noteData.colorType == ColorType.ColorB)
                 {
                     if (cutCountForHand[0] > 0)
                     {
-                        _score.RightHand.AvgCuts[0] = totalScoresForHand[0] / cutCountForHand[0];
+                        _score.RightHand.AvgCuts[0] = (float)totalScoresForHand[0] / cutCountForHand[0];
                     }
                     if (cutCountForHand[1] > 0)
                     {
-                        _score.RightHand.AvgCuts[1] = totalScoresForHand[1] / cutCountForHand[1];
+                        _score.RightHand.AvgCuts[1] = (float)totalScoresForHand[1] / cutCountForHand[1];
                     }
                     if (cutCountForHand[2] > 0)
                     {
-                        _score.RightHand.AvgCuts[2] = totalScoresForHand[2] / cutCountForHand[2];
+                        _score.RightHand.AvgCuts[2] = (float)totalScoresForHand[2] / cutCountForHand[2];
                     }
                 }
+            }
+        }
 
-                var combo = _comboController.GetField<int>("_combo");
-                if (combo > _score.MaxCombo)
-                {
-                    _score.MaxCombo = combo;
-                }
+        private void ComboController_comboDidChangeEvent(int combo)
+        {
+            _combo = combo;
+            if (combo > _score.MaxCombo)
+            {
+                _score.MaxCombo = combo;
             }
         }
 
@@ -317,12 +364,26 @@ namespace TournamentAssistant.Behaviors
 
         void OnDestroy()
         {
-            // Unsubscribe from BG events
-            var beatmapObjectManager = _scoreController.GetField<BeatmapObjectManager>("_beatmapObjectManager");
-            var headObstacleInteration = _scoreController.GetField<PlayerHeadAndObstacleInteraction>("_playerHeadAndObstacleInteraction");
-            beatmapObjectManager.noteWasMissedEvent -= BeatmapObjectManager_noteWasMissedEvent;
-            beatmapObjectManager.noteWasCutEvent -= BeatmapObjectManager_noteWasCutEvent;
-            headObstacleInteration.headDidEnterObstaclesEvent -= HeadObstacleInteration_enterObstacle;
+            // unsubscribe from events, null-safe so Instance still gets cleared if we left early
+            if (_scoreController != null)
+            {
+                var beatmapObjectManager = _scoreController.GetField<BeatmapObjectManager>("_beatmapObjectManager");
+                var headObstacleInteration = _scoreController.GetField<PlayerHeadAndObstacleInteraction>("_playerHeadAndObstacleInteraction");
+                if (beatmapObjectManager != null)
+                {
+                    beatmapObjectManager.noteWasMissedEvent -= BeatmapObjectManager_noteWasMissedEvent;
+                    beatmapObjectManager.noteWasCutEvent -= BeatmapObjectManager_noteWasCutEvent;
+                }
+                if (headObstacleInteration != null)
+                {
+                    headObstacleInteration.headDidEnterObstaclesEvent -= HeadObstacleInteration_enterObstacle;
+                }
+                _scoreController.scoringForNoteFinishedEvent -= ScoreController_scoringForNoteFinishedEvent;
+            }
+            if (_comboController != null)
+            {
+                _comboController.comboDidChangeEvent -= ComboController_comboDidChangeEvent;
+            }
 
             // Unregister MatchInfo listener
             Client.StateManager.MatchInfoUpdated -= Client_MatchInfoUpdated;

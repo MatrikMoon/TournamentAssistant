@@ -170,6 +170,7 @@ namespace TA {
         bool disableCustomNotesOnStream = false;
         bool useSync = false;
         int32_t target = 0;
+        int32_t countdownMs = 0; // 0 starts normally, anything else shows a countdown before starting
     };
 
     struct Map {

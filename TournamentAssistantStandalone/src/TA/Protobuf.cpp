@@ -238,6 +238,7 @@ namespace TA::Proto {
             writeBool(out, 9, parameters.disableCustomNotesOnStream);
             writeBool(out, 10, parameters.useSync);
             writeInt(out, 11, parameters.target);
+            writeInt(out, 12, parameters.countdownMs);
             return out;
         }
 
@@ -572,6 +573,9 @@ namespace TA::Proto {
                         break;
                     case 11:
                         if (wire == kWireVarint && reader.readVarint(value)) parameters.target = int32_t(value); else reader.skip(wire);
+                        break;
+                    case 12:
+                        if (wire == kWireVarint && reader.readVarint(value)) parameters.countdownMs = int32_t(value); else reader.skip(wire);
                         break;
                     default:
                         reader.skip(wire);

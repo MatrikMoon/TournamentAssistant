@@ -13,17 +13,18 @@ namespace TournamentAssistantShared
     public static class Constants
     {
         public const string NAME = "TournamentAssistant";
-        public const string PLUGIN_VERSION = "1.4.0";
-        public const int PLUGIN_VERSION_CODE = 1400;
-        public const string WEBSOCKET_VERSION = "1.4.0";
-        public const int WEBSOCKET_VERSION_CODE = 1400;
-        public const string TAUI_VERSION = "1.4.0";
-        public const int TAUI_VERSION_CODE = 1400;
-        public const string SERVER_VERSION = "1.4.0";
-        public const int SERVER_VERSION_CODE = 1400;
+        public const string PLUGIN_VERSION = "1.5.0";
+        public const int PLUGIN_VERSION_CODE = 1500;
+        public const string WEBSOCKET_VERSION = "1.5.0";
+        public const int WEBSOCKET_VERSION_CODE = 1500;
+        public const string TAUI_VERSION = "1.5.0";
+        public const int TAUI_VERSION_CODE = 1500;
+        public const string SERVER_VERSION = "1.5.0";
+        public const int SERVER_VERSION_CODE = 1500;
         public const string MASTER_SERVER = "server.tournamentassistant.net";
         public const int MASTER_PORT = 8675;
         public const int MASTER_API_PORT = 8678;
+        public const int MIN_START_COUNTDOWN_MS = 500; // Shortest countdown a coordinator can start a song with, 0 still means no countdown
         public const string Changelog =
             "0.0.1: Begin assembling UI for coordinator panels\n"
             + "0.1.1: Implemented versioning system\n"

@@ -32,6 +32,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <optional>
@@ -55,6 +57,38 @@ namespace TA::StreamSync {
         bool oldDifficultyActive = true;
         bool pauseMenuTextCaptured = false;
         bool active = false;
+
+        // countdown mode (main thread only)
+        bool countdownMode = false;
+        int32_t countdownMs = 0;
+        int32_t countdownLastShownSeconds = -1;
+        int32_t countdownSession = 0;
+        std::chrono::steady_clock::time_point countdownEnd;
+
+        // saved pause state so disable-pause survives resume
+        bool antiPauseCaptured = false;
+        bool pauseWasAllowed = true;
+        bool continueWasAllowed = true;
+        bool restartWasAllowed = true;
+
+        void captureAntiPause() {
+            if (antiPauseCaptured) return;
+            pauseWasAllowed = TA::AntiPause::allowPause();
+            continueWasAllowed = TA::AntiPause::allowContinueAfterPause();
+            restartWasAllowed = TA::AntiPause::allowRestart();
+            antiPauseCaptured = true;
+        }
+
+        void restoreAntiPause() {
+            if (!antiPauseCaptured) {
+                TA::AntiPause::reset();
+                return;
+            }
+            antiPauseCaptured = false;
+            TA::AntiPause::setAllowPause(pauseWasAllowed);
+            TA::AntiPause::setAllowContinueAfterPause(continueWasAllowed);
+            TA::AntiPause::setAllowRestart(restartWasAllowed);
+        }
 
         std::optional<uint8_t> parseByte(std::string const& color, size_t offset) {
             if (offset + 2 > color.size()) return std::nullopt;
@@ -185,6 +219,8 @@ namespace TA::StreamSync {
             PaperLogger.info("Streamsync clear");
             if (endStreamSync) {
                 active = false;
+                countdownMode = false;
+                countdownSession++;
                 restorePauseMenuText();
             }
             if (overlayTexture) {
@@ -275,8 +311,14 @@ namespace TA::StreamSync {
             }
 
             levelBar->set_hide(false);
-            songNameText->set_text(StringW("Streamsync in progress..."));
-            authorNameText->set_text(StringW("Setting up syncronised streams, hold tight"));
+            if (countdownMode) {
+                auto seconds = countdownLastShownSeconds > 0 ? countdownLastShownSeconds : int32_t(std::ceil(countdownMs / 1000.0));
+                songNameText->set_text(StringW(fmt::format("Starting in {}", seconds)));
+                authorNameText->set_text(StringW("Get ready"));
+            } else {
+                songNameText->set_text(StringW("Streamsync in progress..."));
+                authorNameText->set_text(StringW("Setting up syncronised streams, hold tight"));
+            }
             if (difficultyText && difficultyText->get_gameObject()) difficultyText->get_gameObject()->SetActive(false);
         }
 
@@ -312,9 +354,15 @@ namespace TA::StreamSync {
             PaperLogger.info("Streamsync pause attempt controllers={}", controllers.size());
             for (auto* controller : controllers) {
                 if (!controller) continue;
+                captureAntiPause();
                 TA::AntiPause::setAllowPause(true);
                 controller->Pause();
                 TA::AntiPause::setAllowPause(false);
+                // wait until we're actually paused before starting the countdown
+                if (countdownMode && int32_t(controller->__cordl_internal_get__paused()) != 0) {
+                    PaperLogger.info("Countdown pause not taken yet, retrying");
+                    return false;
+                }
                 TA::AntiPause::setAllowContinueAfterPause(false);
                 TA::AntiPause::setAllowRestart(false);
                 hidePauseMenuButtons();
@@ -354,23 +402,58 @@ namespace TA::StreamSync {
         void scheduleContinueAttempt(int attempt) {
             BSML::MainThreadScheduler::ScheduleAfterTime(0.15f, [attempt] {
                 if (continueGame()) {
-                    TA::AntiPause::reset();
+                    restoreAntiPause();
                     return;
                 }
                 if (attempt < 40) {
                     scheduleContinueAttempt(attempt + 1);
                 } else {
                     PaperLogger.warn("Streamsync could not safely resume after repeated attempts; allowing manual continue");
+                    antiPauseCaptured = false;
                     TA::AntiPause::reset();
                 }
             });
+        }
+
+        void finishOnMain() {
+            clearOnMain(true);
+            scheduleContinueAttempt(0);
+        }
+
+        void scheduleCountdownTick(int32_t session) {
+            BSML::MainThreadScheduler::ScheduleAfterTime(0.1f, [session] {
+                if (!active || !countdownMode || session != countdownSession) return;
+
+                auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(countdownEnd - std::chrono::steady_clock::now()).count();
+                if (remainingMs <= 0) {
+                    PaperLogger.info("Countdown finished, continuing");
+                    finishOnMain();
+                    return;
+                }
+
+                auto seconds = int32_t(std::ceil(remainingMs / 1000.0));
+                if (seconds != countdownLastShownSeconds) {
+                    countdownLastShownSeconds = seconds;
+                    hidePauseMenuButtons();
+                }
+                scheduleCountdownTick(session);
+            });
+        }
+
+        void startCountdownClock() {
+            countdownEnd = std::chrono::steady_clock::now() + std::chrono::milliseconds(countdownMs);
+            countdownLastShownSeconds = -1;
+            PaperLogger.info("Countdown started for {}ms", countdownMs);
+            scheduleCountdownTick(countdownSession);
         }
 
         void schedulePauseAttempt(int attempt) {
             if (!active) return;
             BSML::MainThreadScheduler::ScheduleAfterTime(0.25f, [attempt] {
                 if (!active) return;
-                if (!pauseGame() && attempt < 40) {
+                if (pauseGame()) {
+                    if (countdownMode) startCountdownClock();
+                } else if (attempt < 40) {
                     schedulePauseAttempt(attempt + 1);
                 } else if (attempt >= 40) {
                     PaperLogger.warn("Streamsync could not find a PauseController after repeated attempts");
@@ -383,8 +466,26 @@ namespace TA::StreamSync {
         PaperLogger.info("Streamsync begin");
         active = true;
         BSML::MainThreadScheduler::Schedule([] {
+            countdownMode = false;
+            countdownSession++;
+            antiPauseCaptured = false;
             ensureOverlay();
             showColorOnMain("#000000");
+            schedulePauseAttempt(0);
+            scheduleHidePauseMenuButtons(0);
+        });
+    }
+
+    void beginCountdown(int32_t delayMs) {
+        PaperLogger.info("Countdown begin {}ms", delayMs);
+        active = true;
+        BSML::MainThreadScheduler::Schedule([delayMs] {
+            // countdown only uses pause menu text, nothing drawn on screen
+            countdownMode = true;
+            countdownMs = delayMs;
+            countdownLastShownSeconds = -1;
+            countdownSession++;
+            antiPauseCaptured = false;
             schedulePauseAttempt(0);
             scheduleHidePauseMenuButtons(0);
         });
@@ -394,8 +495,7 @@ namespace TA::StreamSync {
         PaperLogger.info("Streamsync finish");
         active = false;
         BSML::MainThreadScheduler::Schedule([] {
-            clearOnMain(true);
-            scheduleContinueAttempt(0);
+            finishOnMain();
         });
     }
 
