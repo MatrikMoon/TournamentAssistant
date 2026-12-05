@@ -45,6 +45,7 @@ namespace TournamentAssistant
 
         // Toggles
         public static bool UseSync { get; set; }
+        public static int StartCountdownMs { get; set; }
         public static bool UseFloatingScoreboard { get; set; }
         public static bool DisableFail { get; set; }
         public static bool DisablePause { get; set; }

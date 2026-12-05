@@ -37,7 +37,8 @@
     "Wie nog nooit heeft gemist, heeft nog nooit iets nieuws geprobeerd.",
     "Nou ik denk dat Crusader maar lekker mag vertrekken naar het Holy Land.",
     "I miss uhh geen ene flikker.",
-    "Ik stikte net bijna in mijn mandarijn voor dit ding.""Kunnen we alsjeblieft terug naar bedwars?"
+    "Ik stikte net bijna in mijn mandarijn voor dit ding.",
+    "Kunnen we alsjeblieft terug naar bedwars?"
   ],
   "room_selection": "Kamer Selectie",
   "server_selection": "Server Selectie",
@@ -50,5 +51,7 @@
   "update_required_new_version": "Update benodigd! Nieuwe versie:",
   "visit_site_to_download_new_version": "Ga naar https://download.tournamentassistant.net\n om de nieuwe versie te downloaden",
   "waiting_for_coordinator": "Aan het wachten tot de coördinator uw wedstrijd creëert...",
+  "get_ready": "Maak u klaar",
+  "starting_in": "Begint over",
   "waiting_for_host_to_select_song": "Aan het wachten tot de coördinator een nummer selecteerd..."
 }

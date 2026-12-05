@@ -22,7 +22,7 @@ namespace TournamentAssistant
         public string CurrentMatch { get; set; }
 
         public event Func<IBeatmapLevel, Task> LoadedSong;
-        public event Func<IPreviewBeatmapLevel, BeatmapCharacteristicSO, BeatmapDifficulty, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, Task> PlaySong;
+        public event Func<IPreviewBeatmapLevel, BeatmapCharacteristicSO, BeatmapDifficulty, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, int, Task> PlaySong;
 
         protected override async Task Client_PacketReceived(Packet packet)
         {
@@ -75,7 +75,7 @@ namespace TournamentAssistant
                     BeatmapCharacteristicSO desiredCharacteristic = null;
                     var playerData = await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
                     {
-                        desiredLevel = SongUtils.masterLevelList?.FirstOrDefault(x => x.levelID.ToUpper() == levelId);
+                        desiredLevel = SongUtils.GetLevelById(levelId);
                         var beatmapSet = string.IsNullOrEmpty(characteristicName)
                             ? desiredLevel?.previewDifficultyBeatmapSets?.FirstOrDefault()
                             : desiredLevel?.previewDifficultyBeatmapSets?.FirstOrDefault(x => x.beatmapCharacteristic.serializedName == characteristicName);
@@ -197,7 +197,7 @@ namespace TournamentAssistant
 
                     PlaySong?.Invoke(desiredLevel, desiredCharacteristic, desiredDifficulty, gameplayModifiers,
                         playerSettings, playerData.overrideEnvironmentSettings, colorScheme, playSong.GameplayParameters.ShowScoreboard,
-                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause);
+                        playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause, playSong.GameplayParameters.CountdownMs);
                 }
                 else if (command.TypeCase == Command.TypeOneofCase.modify_gameplay)
                 {
@@ -315,7 +315,7 @@ namespace TournamentAssistant
                         }
                     }
 
-                    if (SongUtils.masterLevelList.Any(x => x.levelID.ToUpper() == loadSong.LevelId.ToUpper()))
+                    if (SongUtils.GetLevelById(loadSong.LevelId) != null)
                     {
                         await loadLevel();
                     }
