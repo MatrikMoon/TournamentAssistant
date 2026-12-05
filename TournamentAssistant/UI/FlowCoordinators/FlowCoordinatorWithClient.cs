@@ -138,6 +138,15 @@ namespace TournamentAssistant.UI.FlowCoordinators
                         new GameObject("SyncHandler").AddComponent<SyncHandler>();
                         Plugin.UseSync = false;
                     }
+                    else if (Plugin.StartCountdownMs > 0 && SyncHandler.Instance == null)
+                    {
+                        // countdown reuses the streamsync pause and auto-resumes when done
+                        Logger.Warning($"Adding sync handler with a {Plugin.StartCountdownMs}ms countdown");
+                        SyncHandler.CountdownMs = Plugin.StartCountdownMs;
+                        new GameObject("SyncHandler").AddComponent<SyncHandler>();
+                    }
+
+                    Plugin.StartCountdownMs = 0;
 
                     if (Plugin.DisablePause)
                     {

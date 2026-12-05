@@ -26,6 +26,7 @@
   import type { SongInfo } from "$lib/services/beatSaver/songInfo";
   import EditSongDialog from "$lib/dialogs/EditSongDialog.svelte";
   import TeamResultsDialog from "$lib/dialogs/TeamResultsDialog.svelte";
+  import StartCountdownDialog from "$lib/dialogs/StartCountdownDialog.svelte";
 
   let serverAddress = $page.url.searchParams.get("address")!;
   let serverPort = $page.url.searchParams.get("port")!;
@@ -36,6 +37,7 @@
   let playWithSync: () => Promise<void>;
 
   let resultsDialogOpen = false;
+  let startCountdownDialogOpen = false;
   let results: Push_SongFinished[] = [];
 
   let editSongDialogOpen = false;
@@ -134,6 +136,23 @@
       serverPort,
       tournamentId,
       nowPlayingSongInfo!.gameplayParameters!,
+      players.map((x) => x.guid),
+    );
+  };
+
+  const onPlayWithCountdownClicked = async (countdownMs: number) => {
+    results = [];
+
+    const parametersWithCountdown = {
+      ...nowPlayingSongInfo!.gameplayParameters!,
+      countdownMs,
+    };
+
+    $taService.sendPlaySongCommand(
+      serverAddress,
+      serverPort,
+      tournamentId,
+      parametersWithCountdown,
       players.map((x) => x.guid),
     );
   };
@@ -280,6 +299,8 @@
   });
 </script>
 
+<StartCountdownDialog bind:open={startCountdownDialogOpen} onStartClick={onPlayWithCountdownClicked} />
+
 <EditSongDialog
   bind:open={editSongDialogOpen}
   showQualifierOnlyOptions={false}
@@ -319,6 +340,12 @@
                 <Fab color={canPlay ? "primary" : "secondary"} on:click={canPlay ? onPlayClicked : undefined} extended disabled={!canPlay}>
                   <Icon class="material-icons">play_arrow</Icon>
                   <Label>Play</Label>
+                </Fab>
+              </div>
+              <div class="in-play-button">
+                <Fab color={canPlay ? "primary" : "secondary"} on:click={canPlay ? () => (startCountdownDialogOpen = true) : undefined} extended disabled={!canPlay}>
+                  <Icon class="material-icons">timer</Icon>
+                  <Label>Start With Countdown</Label>
                 </Fab>
               </div>
               <div class="in-play-button">

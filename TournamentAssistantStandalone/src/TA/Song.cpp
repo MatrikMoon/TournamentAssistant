@@ -417,6 +417,8 @@ namespace TA::Song {
             AntiPause::reset();
             if (parameters.useSync) {
                 PaperLogger.info("Streamsync enabled: level will pause after GameCore is ready");
+            } else if (parameters.countdownMs > 0) {
+                PaperLogger.info("Countdown of {}ms enabled: level will pause after GameCore is ready", parameters.countdownMs);
             }
             if (parameters.disablePause) {
                 PaperLogger.info("Applying anti-pause: pause and continue disabled");
@@ -550,8 +552,11 @@ namespace TA::Song {
                 );
             }
             PaperLogger.info("StartStandardLevel returned");
+            // streamsync takes priority if both are set
             if (parameters.useSync) {
                 TA::StreamSync::begin();
+            } else if (parameters.countdownMs > 0) {
+                TA::StreamSync::beginCountdown(parameters.countdownMs);
             }
         }
     }
@@ -649,7 +654,7 @@ namespace TA::Song {
     }
 
     void playSong(GameplayParameters parameters, PlayFinishedCallback callback, bool reportSongFinished) {
-        PaperLogger.info("playSong levelId='{}' reportSongFinished={}", parameters.beatmap.levelId, reportSongFinished);
+        PaperLogger.info("playSong levelId='{}' reportSongFinished={} countdownMs={}", parameters.beatmap.levelId, reportSongFinished, parameters.countdownMs);
         ensureDownloaded(parameters.beatmap.levelId, "", [parameters = std::move(parameters), callback = std::move(callback), reportSongFinished](bool success, std::string) {
             PaperLogger.info("playSong ensureDownloaded callback levelId='{}' success={}", parameters.beatmap.levelId, success);
             if (!success) {

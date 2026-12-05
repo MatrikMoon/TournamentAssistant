@@ -1,15 +1,32 @@
 import jwt_decode from "jwt-decode";
 
+function getClaims(token: string): Record<string, any> {
+  try {
+    return jwt_decode<Record<string, any>>(token);
+  } catch {
+    return {};
+  }
+}
+
 export function getAvatarFromToken(token: string) {
-  const userId = jwt_decode<any>(token)["ta:discord_id"];
-  const avatarId = jwt_decode<any>(token)["ta:discord_avatar"];
-  return `https://cdn.discordapp.com/avatars/${userId}/${avatarId}.png`;
+  const claims = getClaims(token);
+  if (claims.avatarUrl) return claims.avatarUrl;
+
+  const userId = claims["ta:discord_id"] ?? claims.discordId;
+  const avatar = claims["ta:discord_avatar"] ?? claims.avatar;
+  if (!avatar) return undefined;
+  if (avatar.startsWith("https://")) return avatar;
+  return userId
+    ? `https://cdn.discordapp.com/avatars/${userId}/${avatar}.png`
+    : undefined;
 }
 
 export function getUsernameFromToken(token: string) {
-  return jwt_decode<any>(token)["ta:discord_name"];
+  const claims = getClaims(token);
+  return claims["ta:discord_name"] ?? claims.global_name ?? claims.username;
 }
 
 export function getUserIdFromToken(token: string) {
-  return jwt_decode<any>(token)["ta:discord_id"];
+  const claims = getClaims(token);
+  return claims["ta:discord_id"] ?? claims.discordId;
 }
