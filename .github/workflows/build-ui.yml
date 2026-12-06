@@ -1,0 +1,91 @@
+name: Build TournamentAssistantUI
+
+# Mirrors Build-Ui in build-all-versions.ps1: regenerate the TypeScript protobuf models, build
+# TournamentAssistantClient, then build TournamentAssistantUI as a static website and as the
+# Windows Tauri desktop app (taui.exe).
+
+on:
+  push:
+    branches: [master, main]
+    paths: &ui-paths
+      - "TournamentAssistantUI/**"
+      - "TournamentAssistantClient"
+      - "TournamentAssistantProtos"
+      - ".github/workflows/build-ui.yml"
+  pull_request:
+    branches: [master, main]
+    paths: *ui-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: UI (website + Windows desktop)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            TournamentAssistantUI/package-lock.json
+            TournamentAssistantClient/package-lock.json
+
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: TournamentAssistantUI/src-tauri -> target
+
+      - name: Generate protobuf models and build TournamentAssistantClient
+        working-directory: TournamentAssistantUI
+        shell: powershell
+        run: |
+          .\build_protos.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install UI dependencies
+        working-directory: TournamentAssistantUI
+        run: npm ci --no-audit --no-fund
+
+      - name: Build website
+        working-directory: TournamentAssistantUI
+        run: npm run build
+
+      - name: Build desktop app
+        working-directory: TournamentAssistantUI
+        run: npm run tauri build
+
+      - name: Upload website
+        uses: actions/upload-artifact@v7
+        with:
+          name: TournamentAssistantUI-Website
+          path: TournamentAssistantUI/build/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload desktop app
+        uses: actions/upload-artifact@v7
+        with:
+          name: TournamentAssistantUI-Desktop-win-x64
+          path: TournamentAssistantUI/src-tauri/target/release/taui.exe
+          if-no-files-found: error
+          retention-days: 30
