@@ -1,0 +1,118 @@
+name: Build PC Plugin
+
+# SANDBOX / INTERIM: builds TournamentAssistant.dll for every supported Beat Saber version.
+# 1.29.1 is built from the triggering commit; every other version is built from its
+# ssl-tauri-discord-<version> branch exactly as that branch is. Once the version branches are
+# consolidated into one branch with versioned #if blocks, each matrix entry should build the
+# triggering commit with -p:GameVersion=<version>: drop `source-ref` and add that property to the
+# msbuild arguments. Nothing else in this file depends on the branch layout.
+#
+# Game assemblies are the stripped references from beat-forge/beatsaber-stripped and mods come from
+# BeatMods; both are downloaded at build time (.github/scripts/fetch-plugin-refs.ps1) into
+# RUNNER_TEMP and are never cached or uploaded. Only the built plugin DLLs are uploaded.
+
+on:
+  push:
+    branches: [master, main]
+    paths: &plugin-paths
+      - "TournamentAssistant/**"
+      - "TournamentAssistantShared/**"
+      - "TournamentAssistantProtos"
+      - "TARF/tarf.proto"
+      - "Directory.Build.props"
+      - ".github/plugin-references.json"
+      - ".github/scripts/fetch-plugin-refs.ps1"
+      - ".github/tools/RefFixups/**"
+      - ".github/workflows/build-plugin.yml"
+  pull_request:
+    branches: [master, main]
+    paths: *plugin-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Superseded PR runs are cancelled; a running push build is allowed to finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Plugin (${{ matrix.game-version }})
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - game-version: "1.29.1"   # no source-ref: the triggering commit
+          - game-version: "1.34.2"
+            source-ref: ssl-tauri-discord-1.34.2
+          - game-version: "1.39.1"
+            source-ref: ssl-tauri-discord-1.39.1
+          - game-version: "1.40.8"
+            source-ref: ssl-tauri-discord-1.40.8
+          - game-version: "1.41.1"
+            source-ref: ssl-tauri-discord-1.41.1
+          - game-version: "1.42.0"
+            source-ref: ssl-tauri-discord-1.42.0
+
+    steps:
+      # CI tooling (.github) always comes from the triggering commit.
+      - name: Check out CI tooling
+        uses: actions/checkout@v7
+        with:
+          path: ci
+          sparse-checkout: .github
+
+      - name: Check out plugin source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.source-ref || github.sha }}
+          path: src
+          submodules: true
+
+      - name: Fetch game and mod references
+        shell: powershell
+        run: .\ci\.github\scripts\fetch-plugin-refs.ps1 -GameVersion ${{ matrix.game-version }} -Destination "$env:RUNNER_TEMP\refs"
+
+      - name: Restore NuGet packages (packages.config)
+        working-directory: src
+        run: nuget restore TournamentAssistant/packages.config -PackagesDirectory packages -NonInteractive
+
+      - name: Build plugin
+        working-directory: src
+        shell: powershell
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest `
+            -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw "MSBuild not found" }
+          & $msbuild TournamentAssistant\TournamentAssistant.csproj -restore -nologo -verbosity:minimal `
+            -p:Configuration=Release `
+            "-p:BeatSaberDir=$env:RUNNER_TEMP\refs\${{ matrix.game-version }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\plugin" | Out-Null
+          Copy-Item TournamentAssistant\bin\Release\TournamentAssistant.dll `
+            "$env:RUNNER_TEMP\plugin\TournamentAssistant_${{ matrix.game-version }}.dll"
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v7
+        with:
+          name: plugin-${{ matrix.game-version }}
+          path: ${{ runner.temp }}/plugin/TournamentAssistant_${{ matrix.game-version }}.dll
+          if-no-files-found: error
+          retention-days: 30
+
+  collect:
+    name: Collect plugin builds
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge plugin artifacts
+        uses: actions/upload-artifact/merge@v7
+        with:
+          name: TournamentAssistant-Plugin
+          pattern: plugin-*
+          delete-merged: true
+          retention-days: 30

@@ -1,0 +1,204 @@
+{
+  "$comment": "Build-time references for the PC plugin. Game assemblies come from beat-forge/beatsaber-stripped (branch version/<gameVersion>), adjusted by tools/RefFixups. BSIPA and mods are the BeatMods releases matching what the owner builds against locally (verified by file hash, Dec 2026); md5 is the zip hash BeatMods publishes (zipHash). Nothing listed here is committed, cached or uploaded: scripts/fetch-plugin-refs.ps1 downloads it into a scratch folder at build time.",
+  "strippedRepo": "https://github.com/beat-forge/beatsaber-stripped",
+  "refFixups": {
+    "$comment": "Mode passed to .github/tools/RefFixups for each game version (default: devirtualize). See Program.cs there.",
+    "1.29.1": "bsipa-legacy"
+  },
+  "libs": [
+    {
+      "name": "TAAuth",
+      "url": "https://tournamentassistant.net/downloads/TAAuth.dll",
+      "md5": "8fa64f72de3b7f97a9a4ec2836a60647",
+      "target": "Libs/TAAuth.dll"
+    }
+  ],
+  "mods": {
+    "1.29.1": [
+      {
+        "name": "BSIPA",
+        "version": "4.3.6+1.29.1",
+        "url": "https://beatmods.com/files/1/1156/BSIPA_universal_v4.3.6+1.29.1.zip",
+        "md5": "9a3d76c025a33bbceb91787ee8f19897",
+        "layout": "bsipa-installer"
+      },
+      {
+        "name": "BeatSaberMarkupLanguage",
+        "version": "1.6.10",
+        "url": "https://beatmods.com/files/96/2210/BeatSaberMarkupLanguage_universal_v1.6.10.zip",
+        "md5": "3fb90c7ff875f544db92bd9a724e6838"
+      },
+      {
+        "name": "BS Utils",
+        "version": "1.12.2",
+        "url": "https://beatmods.com/files/22/1495/BS%20Utils_universal_v1.12.2.zip",
+        "md5": "0e19fb5a18ed1107e3c6c5b9d02211d9"
+      },
+      {
+        "name": "SongCore",
+        "version": "3.11.1",
+        "url": "https://beatmods.com/files/58/1880/SongCore_universal_v3.11.1.zip",
+        "md5": "b9133aa79e80804f66b8b40d0d7f4b8c"
+      },
+      {
+        "name": "CustomNotes",
+        "version": "2.6.1",
+        "url": "https://beatmods.com/files/68/2005/CustomNotes_universal_v2.6.1.zip",
+        "md5": "890c1b37a65ebcb0e43374bd99fc83d7"
+      }
+    ],
+    "1.34.2": [
+      {
+        "name": "BSIPA",
+        "version": "4.3.2",
+        "url": "https://beatmods.com/files/1/1161/BSIPA_universal_v4.3.2.zip",
+        "md5": "00df3bbdf425f1c750b7c35a02689f5b",
+        "layout": "bsipa-installer"
+      },
+      {
+        "name": "BeatSaberMarkupLanguage",
+        "version": "1.8.1",
+        "url": "https://beatmods.com/files/96/2204/BeatSaberMarkupLanguage_universal_v1.8.1.zip",
+        "md5": "41c670647aeb392c9f5eeb848376c9c1"
+      },
+      {
+        "name": "BS Utils",
+        "version": "1.13.0",
+        "url": "https://beatmods.com/files/22/1491/BS%20Utils_universal_v1.13.0.zip",
+        "md5": "01c9d6445852f6690b6619fc2b71931e"
+      },
+      {
+        "name": "SongCore",
+        "version": "3.12.2",
+        "url": "https://beatmods.com/files/58/1877/SongCore_universal_v3.12.2.zip",
+        "md5": "4e585de53beda595a11af1b7a28daac8"
+      },
+      {
+        "name": "CustomNotes",
+        "version": "2.6.1",
+        "url": "https://beatmods.com/files/68/2005/CustomNotes_universal_v2.6.1.zip",
+        "md5": "890c1b37a65ebcb0e43374bd99fc83d7"
+      }
+    ],
+    "1.39.1": [
+      {
+        "name": "BSIPA",
+        "version": "4.3.5",
+        "url": "https://beatmods.com/files/1/1157/BSIPA_universal_v4.3.5.zip",
+        "md5": "ff100424a1dca0e67511d562620f597f",
+        "layout": "bsipa-installer"
+      },
+      {
+        "name": "BeatSaberMarkupLanguage",
+        "version": "1.12.4",
+        "url": "https://beatmods.com/files/96/2189/BeatSaberMarkupLanguage_universal_v1.12.4.zip",
+        "md5": "3370d61ad7cfd48962d9be19bc3d1e5e"
+      },
+      {
+        "name": "BS Utils",
+        "version": "1.14.2",
+        "url": "https://beatmods.com/files/22/1487/BS%20Utils_universal_v1.14.2.zip",
+        "md5": "b8245da532d16147d15daab5fc735c46"
+      },
+      {
+        "name": "SongCore",
+        "version": "3.14.15",
+        "url": "https://beatmods.com/files/58/1862/SongCore_universal_v3.14.15.zip",
+        "md5": "d6d96830b7755e1a1f44d7faf328ddc5"
+      },
+      {
+        "name": "CustomNotes",
+        "version": "2.6.8",
+        "url": "https://beatmods.com/files/68/2001/CustomNotes_universal_v2.6.8.zip",
+        "md5": "c32181a636b28a98bc7f5da0b53554ce"
+      }
+    ],
+    "1.40.8": [
+      {
+        "name": "BSIPA",
+        "version": "4.3.6",
+        "url": "https://beatmods.com/files/1/1158/BSIPA_universal_v4.3.6.zip",
+        "md5": "22ddb9499bf8b308ea30d2b555172baf",
+        "layout": "bsipa-installer"
+      },
+      {
+        "name": "BeatSaberMarkupLanguage",
+        "version": "1.12.5",
+        "url": "https://beatmods.com/files/96/2188/BeatSaberMarkupLanguage_universal_v1.12.5.zip",
+        "md5": "ce406862c55fdc1b572f99f8e4dbd1eb"
+      },
+      {
+        "name": "BS Utils",
+        "version": "1.14.2",
+        "url": "https://beatmods.com/files/22/1487/BS%20Utils_universal_v1.14.2.zip",
+        "md5": "b8245da532d16147d15daab5fc735c46"
+      },
+      {
+        "name": "SongCore",
+        "version": "3.15.3",
+        "url": "https://beatmods.com/files/58/1860/SongCore_universal_v3.15.3.zip",
+        "md5": "146b940124681179768738b8ab336103"
+      },
+      {
+        "name": "CustomNotes",
+        "version": "2.6.9",
+        "url": "https://beatmods.com/files/68/2000/CustomNotes_universal_v2.6.9.zip",
+        "md5": "8edaacbd21b18237d17b88a3c1559330"
+      }
+    ],
+    "1.41.1": [
+      {
+        "name": "BSIPA",
+        "version": "4.3.7",
+        "url": "https://beatmods.com/files/1/1119/BSIPA_universal_v4.3.7.zip",
+        "md5": "947774ef1010ff809ae05e345e269a90",
+        "layout": "bsipa-installer"
+      },
+      {
+        "name": "BeatSaberMarkupLanguage",
+        "version": "1.14.1",
+        "url": "https://beatmods.com/files/96/2185/BeatSaberMarkupLanguage_universal_v1.14.1.zip",
+        "md5": "46149d03f8549e07f2c88fefde4337b2"
+      },
+      {
+        "name": "BS Utils",
+        "version": "1.14.3",
+        "url": "https://beatmods.com/files/22/1488/BS%20Utils_universal_v1.14.3.zip",
+        "md5": "918d13ac2821a3a17b2819f8861453e9"
+      },
+      {
+        "name": "SongCore",
+        "version": "3.16.0",
+        "url": "https://beatmods.com/files/58/1859/SongCore_universal_v3.16.0.zip",
+        "md5": "0af9c0a03074c17ca15c1b667a0e30c8"
+      }
+    ],
+    "1.42.0": [
+      {
+        "name": "BSIPA",
+        "version": "4.3.7",
+        "url": "https://beatmods.com/files/1/1119/BSIPA_universal_v4.3.7.zip",
+        "md5": "947774ef1010ff809ae05e345e269a90",
+        "layout": "bsipa-installer"
+      },
+      {
+        "name": "BeatSaberMarkupLanguage",
+        "version": "1.14.1",
+        "url": "https://beatmods.com/files/96/2185/BeatSaberMarkupLanguage_universal_v1.14.1.zip",
+        "md5": "46149d03f8549e07f2c88fefde4337b2"
+      },
+      {
+        "name": "BS Utils",
+        "version": "1.14.3",
+        "url": "https://beatmods.com/files/22/1488/BS%20Utils_universal_v1.14.3.zip",
+        "md5": "918d13ac2821a3a17b2819f8861453e9"
+      },
+      {
+        "name": "SongCore",
+        "version": "3.16.0",
+        "url": "https://beatmods.com/files/58/1859/SongCore_universal_v3.16.0.zip",
+        "md5": "0af9c0a03074c17ca15c1b667a0e30c8"
+      }
+    ]
+  }
+}
