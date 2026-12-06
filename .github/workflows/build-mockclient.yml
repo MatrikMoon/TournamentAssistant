@@ -19,7 +19,7 @@ jobs:
           - platform: linux
             os: ubuntu-22.04
           - platform: macos
-            os: macos-14
+            os: macos-15
           - platform: windows
             os: windows-2022
 
