@@ -1,47 +1,13 @@
-use std::{collections::HashMap, fs, sync::Arc};
+use std::fs;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{Duration, Utc};
-use native_tls::TlsConnector;
 use openssl::{hash::MessageDigest, pkcs12::Pkcs12, provider::Provider, sign::Signer};
-use parking_lot::Mutex;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
-    sync::mpsc,
-};
-use tokio_native_tls::TlsConnector as TokioTlsConnector;
+use tauri::{AppHandle, Manager};
 
-const MAX_PACKET_SIZE: usize = 16 * 1024 * 1024;
 const MOCK_CERTIFICATE: &[u8] = include_bytes!("../../static/mock.pfx");
 const MOCK_CERTIFICATE_PASSWORD: &str = "password";
-
-enum WriterCommand {
-    Send(Vec<u8>),
-    Close,
-}
-
-#[derive(Default)]
-struct SocketState {
-    sockets: Mutex<HashMap<String, mpsc::Sender<WriterCommand>>>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RawPacketEvent {
-    client_id: String,
-    payload: String,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SocketStatusEvent {
-    client_id: String,
-    status: String,
-    message: String,
-}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -423,176 +389,6 @@ fn decode_bsor(
     Ok(replay)
 }
 
-fn emit_status(app: &AppHandle, client_id: &str, status: &str, message: impl Into<String>) {
-    let _ = app.emit(
-        "mock-socket-status",
-        SocketStatusEvent {
-            client_id: client_id.to_owned(),
-            status: status.to_owned(),
-            message: message.into(),
-        },
-    );
-}
-
-#[tauri::command]
-async fn connect_socket(
-    app: AppHandle,
-    state: State<'_, Arc<SocketState>>,
-    client_id: String,
-    address: String,
-    port: u16,
-    accept_invalid_certificate: bool,
-) -> Result<(), String> {
-    let existing = { state.sockets.lock().remove(&client_id) };
-    if let Some(existing) = existing {
-        let _ = existing.send(WriterCommand::Close).await;
-    }
-
-    emit_status(
-        &app,
-        &client_id,
-        "connecting",
-        format!("Connecting to {address}:{port}"),
-    );
-    let tcp = TcpStream::connect((address.as_str(), port))
-        .await
-        .map_err(|e| format!("TCP connection failed: {e}"))?;
-    let mut builder = TlsConnector::builder();
-    builder.danger_accept_invalid_certs(accept_invalid_certificate);
-    builder.danger_accept_invalid_hostnames(accept_invalid_certificate);
-    let connector = builder
-        .build()
-        .map_err(|e| format!("TLS setup failed: {e}"))?;
-    let stream = TokioTlsConnector::from(connector)
-        .connect(&address, tcp)
-        .await
-        .map_err(|e| format!("TLS handshake failed: {e}"))?;
-
-    let (mut reader, mut writer) = tokio::io::split(stream);
-    let (tx, mut rx) = mpsc::channel::<WriterCommand>(128);
-    state.sockets.lock().insert(client_id.clone(), tx);
-
-    let writer_app = app.clone();
-    let writer_id = client_id.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(command) = rx.recv().await {
-            match command {
-                WriterCommand::Send(payload) => {
-                    let mut frame = Vec::with_capacity(payload.len() + 8);
-                    frame.extend_from_slice(b"moon");
-                    frame.extend_from_slice(&(payload.len() as i32).to_le_bytes());
-                    frame.extend_from_slice(&payload);
-                    if let Err(error) = writer.write_all(&frame).await {
-                        emit_status(
-                            &writer_app,
-                            &writer_id,
-                            "error",
-                            format!("Socket write failed: {error}"),
-                        );
-                        break;
-                    }
-                }
-                WriterCommand::Close => break,
-            }
-        }
-        let _ = writer.shutdown().await;
-    });
-
-    let reader_app = app.clone();
-    let reader_id = client_id.clone();
-    let sockets = Arc::clone(state.inner());
-    tauri::async_runtime::spawn(async move {
-        emit_status(
-            &reader_app,
-            &reader_id,
-            "connected",
-            "Raw TLS socket connected",
-        );
-        loop {
-            let mut header = [0u8; 8];
-            if let Err(error) = reader.read_exact(&mut header).await {
-                emit_status(
-                    &reader_app,
-                    &reader_id,
-                    "disconnected",
-                    format!("Socket closed: {error}"),
-                );
-                break;
-            }
-            if &header[..4] != b"moon" {
-                emit_status(&reader_app, &reader_id, "error", "Invalid packet magic");
-                break;
-            }
-            let size = i32::from_le_bytes(header[4..8].try_into().unwrap());
-            if size < 0 || size as usize > MAX_PACKET_SIZE {
-                emit_status(
-                    &reader_app,
-                    &reader_id,
-                    "error",
-                    format!("Invalid packet size: {size}"),
-                );
-                break;
-            }
-            let mut payload = vec![0u8; size as usize];
-            if let Err(error) = reader.read_exact(&mut payload).await {
-                emit_status(
-                    &reader_app,
-                    &reader_id,
-                    "error",
-                    format!("Packet read failed: {error}"),
-                );
-                break;
-            }
-            let _ = reader_app.emit(
-                "mock-raw-packet",
-                RawPacketEvent {
-                    client_id: reader_id.clone(),
-                    payload: base64::engine::general_purpose::STANDARD.encode(payload),
-                },
-            );
-        }
-        sockets.sockets.lock().remove(&reader_id);
-    });
-
-    Ok(())
-}
-
-#[tauri::command]
-async fn send_packet(
-    state: State<'_, Arc<SocketState>>,
-    client_id: String,
-    payload: String,
-) -> Result<(), String> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(payload)
-        .map_err(|e| format!("Invalid packet payload: {e}"))?;
-    let sender = state
-        .sockets
-        .lock()
-        .get(&client_id)
-        .cloned()
-        .ok_or_else(|| "Client socket is not connected".to_owned())?;
-    sender
-        .send(WriterCommand::Send(bytes))
-        .await
-        .map_err(|_| "Socket writer stopped".to_owned())
-}
-
-#[tauri::command]
-async fn disconnect_socket(
-    state: State<'_, Arc<SocketState>>,
-    client_id: String,
-) -> Result<(), String> {
-    let sender = { state.sockets.lock().remove(&client_id) };
-    if let Some(sender) = sender {
-        sender
-            .send(WriterCommand::Close)
-            .await
-            .map_err(|_| "Socket writer stopped".to_owned())?;
-    }
-    Ok(())
-}
-
 #[tauri::command]
 fn sign_mock_token(platform_id: String, username: String) -> Result<String, String> {
     // The established MockClientConsole certificate is encrypted with
@@ -850,11 +646,7 @@ async fn fetch_beatleader_replays(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Arc::new(SocketState::default()))
         .invoke_handler(tauri::generate_handler![
-            connect_socket,
-            send_packet,
-            disconnect_socket,
             sign_mock_token,
             save_logs,
             fetch_beatsaver_map,

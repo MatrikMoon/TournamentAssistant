@@ -1,6 +1,6 @@
 ﻿using System;
-using System.Linq;
 using System.Collections.Generic;
+using System.Linq;
 using TournamentAssistantShared.Models;
 using static TournamentAssistantShared.Permissions;
 
@@ -23,6 +23,7 @@ namespace TournamentAssistantShared
         public const int SERVER_VERSION_CODE = 1500;
         public const string MASTER_SERVER = "server.tournamentassistant.net";
         public const int MASTER_PORT = 8675;
+        public const int MASTER_WEBSOCKET_PORT = 8676; // What game clients connect to, MASTER_PORT is the raw TLS port older clients use
         public const int MASTER_API_PORT = 8678;
         public const int MIN_START_COUNTDOWN_MS = 500; // Shortest countdown a coordinator can start a song with, 0 still means no countdown
         public const string Changelog =
@@ -178,7 +179,10 @@ namespace TournamentAssistantShared
                 return role;
             }
 
-            public static Role GetBeatKhanaOrganizer(string tournamentId, IEnumerable<string> permissions = null)
+            public static Role GetBeatKhanaOrganizer(
+                string tournamentId,
+                IEnumerable<string> permissions = null
+            )
             {
                 var role = new Role
                 {
@@ -190,26 +194,28 @@ namespace TournamentAssistantShared
 
                 var safeDefaults = GetAllPermissions()
                     .Select(x => x.Value)
-                    .Except(new[]
-                    {
-                        PermissionValues.AddAuthorizedUsers,
-                        PermissionValues.UpdateAuthorizedUserRoles,
-                        PermissionValues.RemoveAuthorizedUsers,
-                        PermissionValues.ManageWebhooks,
-                        PermissionValues.AddTournamentRole,
-                        PermissionValues.SetTournamentRoleName,
-                        PermissionValues.SetTournamentRolePermissions,
-                        PermissionValues.RemoveTournamentRole,
-                        PermissionValues.DeleteTournament,
-                        PermissionValues.DeleteQualifier,
-                        PermissionValues.SetQualifierEndTime,
-                        PermissionValues.RefundAttempts,
-                        PermissionValues.DeleteMatch,
-                        PermissionValues.RemoveQualifierMap,
-                        PermissionValues.RemoveTournamentTeam,
-                        PermissionValues.RemoveTournamentPoolMaps,
-                        PermissionValues.RemoveTournamentPools,
-                    });
+                    .Except(
+                        new[]
+                        {
+                            PermissionValues.AddAuthorizedUsers,
+                            PermissionValues.UpdateAuthorizedUserRoles,
+                            PermissionValues.RemoveAuthorizedUsers,
+                            PermissionValues.ManageWebhooks,
+                            PermissionValues.AddTournamentRole,
+                            PermissionValues.SetTournamentRoleName,
+                            PermissionValues.SetTournamentRolePermissions,
+                            PermissionValues.RemoveTournamentRole,
+                            PermissionValues.DeleteTournament,
+                            PermissionValues.DeleteQualifier,
+                            PermissionValues.SetQualifierEndTime,
+                            PermissionValues.RefundAttempts,
+                            PermissionValues.DeleteMatch,
+                            PermissionValues.RemoveQualifierMap,
+                            PermissionValues.RemoveTournamentTeam,
+                            PermissionValues.RemoveTournamentPoolMaps,
+                            PermissionValues.RemoveTournamentPools,
+                        }
+                    );
                 role.Permissions.AddRange(permissions?.Any() == true ? permissions : safeDefaults);
                 return role;
             }

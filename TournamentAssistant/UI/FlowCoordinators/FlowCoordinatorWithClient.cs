@@ -281,7 +281,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
         {
             if (Client == null || Client?.Connected == false)
             {
-                Client = new PluginClient(Server.Address, Server.Port);
+                Client = new PluginClient(Server.Address, Server.WebsocketPort);
                 Client.SetPluginList(Plugin.GetPluginList());
                 Client.SetAuthToken(TAAuthLibraryWrapper.GetToken(username, userId));
                 _didCreateClient = true;

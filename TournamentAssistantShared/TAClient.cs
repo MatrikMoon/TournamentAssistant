@@ -53,6 +53,10 @@ namespace TournamentAssistantShared
         public string Endpoint { get; private set; }
         public int Port { get; private set; }
 
+        // Accepts any server certificate. Only for testing against a local self-signed server
+        // (MockClientConsole's -insecure flag). The plugin must never set this
+        public bool InsecureSkipCertificateValidation { get; set; }
+
         public void SetAuthToken(string authToken)
         {
             _authToken = authToken;
@@ -75,7 +79,7 @@ namespace TournamentAssistantShared
 
             try
             {
-                client = new Client(Endpoint, Port);
+                client = new Client(Endpoint, Port, InsecureSkipCertificateValidation);
                 client.PacketReceived += Client_PacketWrapperReceived;
                 client.ServerConnected += Client_ServerConnected;
                 client.ServerFailedToConnect += Client_ServerFailedToConnect;

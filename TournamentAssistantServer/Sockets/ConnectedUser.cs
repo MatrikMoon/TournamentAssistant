@@ -1,11 +1,11 @@
-﻿using Fleck;
+using Fleck;
 using System;
 using System.Collections.Generic;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Threading;
 
-namespace TournamentAssistantShared.Sockets
+namespace TournamentAssistantServer.Sockets
 {
     public class ConnectedUser
     {
@@ -20,6 +20,12 @@ namespace TournamentAssistantShared.Sockets
         public SslStream sslStream = null;
         public IWebSocketConnection websocketConnection = null;
         public SemaphoreSlim websocketSendSemaphore = null;
+
+        // Packets from a WebSocket client are handled one at a time, in the order they arrived, like the
+        // raw TLS receive loop does. Fleck hands us each message without waiting for the previous handler
+        public readonly object websocketReceiveLock = new object();
+        public Queue<byte[]> websocketReceiveQueue = null;
+        public bool websocketDispatching = false;
 
         // Last time we heard anything from this client. The server drops clients that go quiet for too long,
         // since a client that vanished without closing its socket would otherwise stay "connected" forever

@@ -177,15 +177,6 @@ select:focus {
 	border-color: #c94a50;
 	box-shadow: 0 0 0 3px #c94a5026;
 }
-.check {
-	flex-direction: row;
-	align-items: center;
-	gap: 8px;
-}
-.check input {
-	width: 15px;
-	accent-color: #c94a50;
-}
 
 .identity-list {
 	max-height: 440px;

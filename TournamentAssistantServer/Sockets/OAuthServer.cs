@@ -20,6 +20,7 @@ namespace TournamentAssistantServer.Sockets
         private string _clientId;
         private string _clientSecret;
         private int _oauthPort;
+        private string _redirectUri;
         private HttpListener _httpListener = new HttpListener();
         private CancellationTokenSource _cancellationToken = new CancellationTokenSource();
         private AuthorizationService _authorizationService;
@@ -33,7 +34,8 @@ namespace TournamentAssistantServer.Sockets
 
             _clientId = clientId;
             _clientSecret = clientSecret;
-            _oauthUrl = $"https://discord.com/api/oauth2/authorize?client_id={clientId}&redirect_uri=http%3A%2F%2F{serverAddress}%3A{port}&response_type=code&scope=identify";
+            _redirectUri = $"http://{serverAddress}:{port}";
+            _oauthUrl = $"https://discord.com/api/oauth2/authorize?client_id={clientId}&redirect_uri={Uri.EscapeDataString(_redirectUri)}&response_type=code&scope=identify";
         }
 
         public void Start()
@@ -94,7 +96,7 @@ namespace TournamentAssistantServer.Sockets
                     parameters["client_secret"] = _clientSecret;
                     parameters["code"] = code;
                     parameters["grant_type"] = "authorization_code";
-                    parameters["redirect_uri"] = $"http://{Constants.MASTER_SERVER}:{_oauthPort}";
+                    parameters["redirect_uri"] = _redirectUri;
                     parameters["scope"] = "identify";
 
                     using (var client = new HttpClient())

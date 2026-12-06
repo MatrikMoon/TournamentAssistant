@@ -2,12 +2,12 @@
 
 The release builder produces the server container, TypeScript client, TournamentAssistantUI web/desktop packages, Quest QMOD, and the complete PCVR compatibility matrix. The same script can prepare either a direct-TLS deployment or a reverse-proxy deployment.
 
-| Host port | Container protocol | Purpose |
-| ---: | --- | --- |
-| 8675 | Raw TLS/TCP | Game clients and replay publishers |
-| 8676 | WS or WSS | TA clients and `/live/u/{platformId}` viewers |
-| 8677 | Plain HTTP | Optional legacy Discord OAuth callback; disabled by default |
-| 8678 | HTTP or HTTPS | REST API, Swagger, and file server |
+| Host port | Container protocol | Purpose                                                     |
+| --------: | ------------------ | ----------------------------------------------------------- |
+|      8675 | Raw TLS/TCP        | Game clients and replay publishers                          |
+|      8676 | WS or WSS          | TA clients and `/live/u/{platformId}` viewers               |
+|      8677 | Plain HTTP         | Optional legacy Discord OAuth callback; disabled by default |
+|      8678 | HTTP or HTTPS      | REST API, Swagger, and file server                          |
 
 Port 8675 is not HTTP and must never be sent through an HTTP reverse proxy. Forward it directly or use layer-4 TCP passthrough.
 
@@ -395,7 +395,6 @@ https://server.tournamentassistant.net/swagger/index.html
 ```
 
 NPM needs one WebSocket-enabled proxy host forwarding `/` to 8676 and custom locations `/api/` and `/swagger/` forwarding to 8678. Do not configure NPM as an HTTP proxy for 8675.
-
 
 ```bash
 pwsh ./scripts/build-deployment.ps1 \

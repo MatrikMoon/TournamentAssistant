@@ -13,7 +13,7 @@ using System.Text.Json;
 using TournamentAssistantServer.Database;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
-using TournamentAssistantShared.Sockets;
+using TournamentAssistantServer.Sockets;
 
 namespace TournamentAssistantServer
 {

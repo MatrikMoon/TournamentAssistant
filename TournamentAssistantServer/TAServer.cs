@@ -11,7 +11,6 @@ using TournamentAssistantServer.Sockets;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.Models.Packets;
-using TournamentAssistantShared.Sockets;
 using static TournamentAssistantShared.Constants;
 using System.Security.Cryptography.X509Certificates;
 using TournamentAssistantShared.Models.Replay;

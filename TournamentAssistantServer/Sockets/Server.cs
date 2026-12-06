@@ -13,7 +13,6 @@ using Fleck;
 using TournamentAssistantServer.Models;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models.Packets;
-using TournamentAssistantShared.Sockets;
 using TournamentAssistantShared.Utilities;
 using TournamentAssistantShared.Models.Replay;
 
@@ -133,19 +132,20 @@ namespace TournamentAssistantServer.Sockets
                 }
             }
 
-            async Task processWebsocketClient(IWebSocketConnection websocketConnection)
+            ConnectedUser processWebsocketClient(IWebSocketConnection websocketConnection)
             {
                 var connectedUser = new ConnectedUser
                 {
                     id = websocketConnection.ConnectionInfo.Id,
                     websocketConnection = websocketConnection,
                     websocketSendSemaphore = new(1),
+                    websocketReceiveQueue = new Queue<byte[]>(),
                 };
 
                 AddUser(connectedUser);
 
-                if (ClientConnected != null)
-                    await ClientConnected.Invoke(connectedUser);
+                // ClientConnected is raised by DispatchWebsocketPackets, before the first packet is handled
+                return connectedUser;
             }
 
             async Task ipv4Accept()
@@ -263,9 +263,12 @@ namespace TournamentAssistantServer.Sockets
                             }
                         };
 
-                        socket.OnBinary = async receiveResult =>
+                        // Fleck calls this once per message without waiting for the previous one to be handled,
+                        // so the packet is queued here and handled by DispatchWebsocketPackets in arrival order
+                        socket.OnBinary = receiveResult =>
                         {
                             var player = GetUserById(socket.ConnectionInfo.Id);
+                            var isNewConnection = false;
 
                             // Accept the connection if the client doesn't exist yet
                             if (player == null)
@@ -273,32 +276,21 @@ namespace TournamentAssistantServer.Sockets
                                 Logger.Debug(
                                     $"Accpeted WebSocket connection on {webSocketServer.Location} ..."
                                 );
-                                await processWebsocketClient(socket);
-                                Logger.Success($"Client Connected: {socket.ConnectionInfo.Id}");
-
-                                player = GetUserById(socket.ConnectionInfo.Id);
+                                player = processWebsocketClient(socket);
+                                isNewConnection = true;
                             }
 
                             player.lastReceived = DateTime.UtcNow;
 
-                            try
+                            lock (player.websocketReceiveLock)
                             {
-                                var readPacket = receiveResult.ProtoDeserialize<Packet>();
-                                if (PacketReceived != null)
-                                    await PacketReceived.Invoke(player, readPacket);
+                                player.websocketReceiveQueue.Enqueue(receiveResult);
+                                if (player.websocketDispatching)
+                                    return;
+                                player.websocketDispatching = true;
                             }
-                            catch (Exception e)
-                            {
-                                Logger.Error(
-                                    "Caught websocket deserialization error, closing websocket"
-                                );
-                                Logger.Error(e.Message);
-                                Logger.Error(e.StackTrace);
 
-                                File.WriteAllBytes($"{player.id}-SOCKET_ERROR", receiveResult);
-
-                                socket.Close();
-                            }
+                            _ = Task.Run(() => DispatchWebsocketPackets(player, isNewConnection));
                         };
                     });
 
@@ -448,6 +440,63 @@ namespace TournamentAssistantServer.Sockets
             finally
             {
                 await ClientDisconnected_Internal(player);
+            }
+        }
+
+        // Handles a WebSocket client's queued packets one at a time, in the order they arrived, like ReceiveLoop
+        // does for raw clients. Only one of these runs per client at a time (see websocketDispatching)
+        private async Task DispatchWebsocketPackets(ConnectedUser player, bool isNewConnection)
+        {
+            if (isNewConnection)
+            {
+                try
+                {
+                    if (ClientConnected != null)
+                        await ClientConnected.Invoke(player);
+                }
+                catch (Exception e)
+                {
+                    Logger.Error(e);
+                }
+                Logger.Success($"Client Connected: {player.id}");
+            }
+
+            while (true)
+            {
+                byte[] receiveResult;
+                lock (player.websocketReceiveLock)
+                {
+                    if (player.websocketReceiveQueue.Count == 0)
+                    {
+                        player.websocketDispatching = false;
+                        return;
+                    }
+                    receiveResult = player.websocketReceiveQueue.Dequeue();
+                }
+
+                try
+                {
+                    var readPacket = receiveResult.ProtoDeserialize<Packet>();
+                    if (PacketReceived != null)
+                        await PacketReceived.Invoke(player, readPacket);
+                }
+                catch (Exception e)
+                {
+                    Logger.Error(
+                        "Caught websocket deserialization error, closing websocket"
+                    );
+                    Logger.Error(e.Message);
+                    Logger.Error(e.StackTrace);
+
+                    File.WriteAllBytes($"{player.id}-SOCKET_ERROR", receiveResult);
+
+                    lock (player.websocketReceiveLock)
+                    {
+                        player.websocketReceiveQueue.Clear();
+                    }
+
+                    player.websocketConnection.Close();
+                }
             }
         }
 
@@ -818,6 +867,15 @@ namespace TournamentAssistantServer.Sockets
             {
                 player.websocketConnection?.Close();
                 player.sslStream?.Dispose();
+
+                // Don't handle packets that were still queued from a client we've let go of
+                if (player.websocketReceiveQueue != null)
+                {
+                    lock (player.websocketReceiveLock)
+                    {
+                        player.websocketReceiveQueue.Clear();
+                    }
+                }
             }
             catch (Exception e)
             {

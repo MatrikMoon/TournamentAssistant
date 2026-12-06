@@ -11,7 +11,6 @@ using TournamentAssistantServer.Utilities;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.Models.Packets;
-using TournamentAssistantShared.Sockets;
 using TournamentAssistantShared.Utilities;
 using Module = TournamentAssistantServer.PacketService.Models.Module;
 

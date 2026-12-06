@@ -30,7 +30,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
 
             if (addedToHierarchy)
             {
-                Server = new CoreServer() { Address = Constants.MASTER_SERVER, Port = Constants.MASTER_PORT };
+                Server = new CoreServer() { Address = Constants.MASTER_SERVER, Port = Constants.MASTER_PORT, WebsocketPort = Constants.MASTER_WEBSOCKET_PORT };
 
                 SetTitle(Plugin.GetLocalized("tournament_selection"), ViewController.AnimationType.None);
 
@@ -159,7 +159,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
             var client = Client;
 
             // If the target tournament is in a different server, we'll need to connect a new client
-            if (tournament.Server.Address != Client.Endpoint || tournament.Server.Port != Client.Port)
+            if (tournament.Server.Address != Client.Endpoint || tournament.Server.WebsocketPort != Client.Port)
             {
                 _splashScreen = BeatSaberUI.CreateViewController<SplashScreen>();
                 _splashScreen.TitleText = Plugin.GetLocalized("tournament_list");
@@ -167,7 +167,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
                 SetBackButtonInteractivity(false);
                 PresentViewController(_splashScreen, immediately: true);
 
-                client = new PluginClient(tournament.Server.Address, tournament.Server.Port);
+                client = new PluginClient(tournament.Server.Address, tournament.Server.WebsocketPort);
 
                 Task.Run(async () =>
                 {
