@@ -131,11 +131,17 @@
   const onPlayClicked = async () => {
     results = [];
 
+    const parameters = {
+      ...nowPlayingSongInfo!.gameplayParameters!,
+      useSync: false,
+      countdownMs: 0,
+    };
+
     $taService.sendPlaySongCommand(
       serverAddress,
       serverPort,
       tournamentId,
-      nowPlayingSongInfo!.gameplayParameters!,
+      parameters,
       players.map((x) => x.guid),
     );
   };
@@ -145,6 +151,7 @@
 
     const parametersWithCountdown = {
       ...nowPlayingSongInfo!.gameplayParameters!,
+      useSync: false,
       countdownMs,
     };
 
@@ -163,6 +170,7 @@
     const parametersWithSync = {
       ...nowPlayingSongInfo!.gameplayParameters!,
       useSync: true,
+      countdownMs: 0,
     };
 
     $taService.sendPlaySongCommand(

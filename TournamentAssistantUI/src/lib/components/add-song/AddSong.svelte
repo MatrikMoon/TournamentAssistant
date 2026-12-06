@@ -116,6 +116,7 @@
             disableCustomNotesOnStream: false,
             useSync: false,
             target: 0,
+            countdownMs: 0,
           },
         ];
 
