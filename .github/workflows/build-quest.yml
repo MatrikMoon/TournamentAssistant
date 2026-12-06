@@ -1,0 +1,67 @@
+name: Build Quest Standalone
+
+# TournamentAssistantStandalone: the Quest mod (C++ / CMake / QPM), packaged as a .qmod with the
+# project's own qpm workspace scripts (scripts/build.ps1 + scripts/createqmod.ps1 via `qpm s qmod`).
+
+on:
+  push:
+    branches: [master, main]
+    paths: &quest-paths
+      - "TournamentAssistantStandalone/**"
+      - ".github/workflows/build-quest.yml"
+  pull_request:
+    branches: [master, main]
+    paths: *quest-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Quest .qmod
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: TournamentAssistantStandalone
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      # qpm.json does not pin an NDK (workspace.ndk), so install one explicitly. r27c is the NDK the
+      # current Beat Saber Quest mod templates use.
+      - name: Set up Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1.6.0
+        with:
+          ndk-version: r27c
+          link-to-sdk: false
+          add-to-path: false
+
+      - name: Set up QPM and restore dependencies
+        # Pinned to the head of the maintained v1 branch (2026-10-16); there is no newer release tag.
+        uses: fernthedev/qpm-action@476c7ba32d6a817b215151ba61cba3fd0e697359
+        with:
+          workflow_token: ${{ github.token }}
+          package_path: TournamentAssistantStandalone
+          restore: true
+          cache: true
+          resolve_ndk: false
+
+      - name: Build .qmod
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: qpm s qmod
+
+      - name: Upload .qmod
+        uses: actions/upload-artifact@v7
+        with:
+          name: TournamentAssistant-Standalone-qmod
+          path: TournamentAssistantStandalone/*.qmod
+          if-no-files-found: error
+          retention-days: 30
