@@ -1557,20 +1557,4 @@ namespace TA::Proto {
         }
         return packet;
     }
-
-    std::vector<uint8_t> wrapPacket(Packet const& packet) {
-        auto payload = encodePacket(packet);
-        std::vector<uint8_t> out{'m', 'o', 'o', 'n'};
-        uint32_t size = uint32_t(payload.size());
-        out.push_back(uint8_t(size & 0xff));
-        out.push_back(uint8_t((size >> 8) & 0xff));
-        out.push_back(uint8_t((size >> 16) & 0xff));
-        out.push_back(uint8_t((size >> 24) & 0xff));
-        out.insert(out.end(), payload.begin(), payload.end());
-        return out;
-    }
-
-    std::optional<Packet> unwrapPacket(std::vector<uint8_t> const& payload) {
-        return decodePacket(payload);
-    }
 }

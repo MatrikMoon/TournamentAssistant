@@ -24,9 +24,7 @@
 
 namespace TA {
     namespace {
-        constexpr size_t kHeaderSize = 8;
         constexpr uint32_t kMaxPayloadSize = 16u * 1024u * 1024u; // Matches PacketWrapper.maxPayloadSize
-        constexpr char kMagic[] = {'m', 'o', 'o', 'n'};
 
         std::once_flag curlInitFlag;
         std::mutex authTokenMutex;
@@ -36,56 +34,9 @@ namespace TA {
 
         void ensureCurlInitialized() {
             std::call_once(curlInitFlag, [] {
-                PaperLogger.info("Initializing curl for TA TLS socket");
+                PaperLogger.info("Initializing curl");
                 curl_global_init(CURL_GLOBAL_DEFAULT);
             });
-        }
-
-        bool sendAll(CURL*& curl, std::mutex& ioMutex, std::atomic<bool> const& stop, std::vector<uint8_t> const& bytes) {
-            size_t sent = 0;
-            while (sent < bytes.size()) {
-                size_t bytesSent = 0;
-                CURLcode result;
-                {
-                    std::scoped_lock lock(ioMutex);
-                    if (!curl) return false;
-                    result = curl_easy_send(curl, bytes.data() + sent, bytes.size() - sent, &bytesSent);
-                }
-
-                if (result == CURLE_AGAIN) {
-                    if (stop) return false;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                    continue;
-                }
-
-                if (result != CURLE_OK) {
-                    PaperLogger.error("curl_easy_send failed: {}", curl_easy_strerror(result));
-                    return false;
-                }
-
-                if (bytesSent == 0) {
-                    PaperLogger.warn("curl_easy_send wrote 0 bytes");
-                    return false;
-                }
-
-                sent += bytesSent;
-            }
-            return true;
-        }
-
-        uint32_t readLittleEndian32(std::vector<uint8_t> const& bytes, size_t offset) {
-            return uint32_t(bytes[offset]) |
-                   (uint32_t(bytes[offset + 1]) << 8) |
-                   (uint32_t(bytes[offset + 2]) << 16) |
-                   (uint32_t(bytes[offset + 3]) << 24);
-        }
-
-        // Offset of the first packet header. If there isn't one, the offset of the last 3 bytes, since they might be the start of one
-        size_t findMagic(std::vector<uint8_t> const& bytes) {
-            for (size_t i = 0; i + 4 <= bytes.size(); ++i) {
-                if (std::equal(std::begin(kMagic), std::end(kMagic), bytes.begin() + i)) return i;
-            }
-            return bytes.size() > 3 ? bytes.size() - 3 : 0;
         }
 
         size_t curlWrite(void* contents, size_t size, size_t nmemb, void* userdata) {
@@ -508,7 +459,7 @@ namespace TA {
     }
 
     void Client::connect() {
-        PaperLogger.info("Client::connect requested connected={} connecting={} socketFd={}", connected_.load(), connecting_.load(), socketFd_);
+        PaperLogger.info("Client::connect requested connected={} connecting={}", connected_.load(), connecting_.load());
         if (connected_ || connecting_) {
             PaperLogger.info("Client::connect ignored because connection is already active or pending");
             return;
@@ -528,7 +479,7 @@ namespace TA {
     }
 
     void Client::disconnect() {
-        PaperLogger.info("Client::disconnect requested socketFd={} connected={} connecting={}", socketFd_, connected_.load(), connecting_.load());
+        PaperLogger.info("Client::disconnect requested connected={} connecting={}", connected_.load(), connecting_.load());
         stop_ = true;
         connected_ = false;
         connecting_ = false;
@@ -542,15 +493,8 @@ namespace TA {
             std::scoped_lock lock(sendQueueMutex_);
             sendQueue_.clear();
         }
-        {
-            std::scoped_lock lock(ioMutex_);
-            if (curl_) {
-                PaperLogger.info("Cleaning up curl TLS socket");
-                curl_easy_cleanup(curl_);
-                curl_ = nullptr;
-            }
-            socketFd_ = -1;
-        }
+        PaperLogger.info("Closing the WebSocket connection");
+        socket_.close();
         {
             std::scoped_lock lock(mutex_);
             PaperLogger.info("Clearing TA client session state after disconnect");
@@ -773,7 +717,7 @@ namespace TA {
     }
 
     void Client::workerConnect() {
-        PaperLogger.info("workerConnect started host='{}' port={}", kServerHost, kServerPort);
+        PaperLogger.info("workerConnect started host='{}' websocketPort={}", kServerHost, kServerWebsocketPort);
         ensureCurlInitialized();
         setStatus("Checking TournamentAssistant version...");
         std::string latestVersion;
@@ -793,43 +737,26 @@ namespace TA {
         PaperLogger.info("BeatKhana game token ready; continuing to TA socket connection");
         setStatus("Connecting to TournamentAssistant...");
 
-        auto* curl = curl_easy_init();
-        if (!curl) {
-            PaperLogger.error("curl_easy_init failed for TA socket");
+        WebSocket::Options socketOptions;
+        socketOptions.host = kServerHost;
+        socketOptions.port = kServerWebsocketPort;
+        socketOptions.userAgent = "TournamentAssistant Standalone";
+        socketOptions.connectTimeoutSeconds = 30;
+        socketOptions.maxMessageSize = kMaxPayloadSize;
+        // The certificate is always checked. Without the headset's root certificates curl falls back to the default
+        // OpenSSL paths baked into libcurl.a, which don't exist on the headset, so the connection fails rather than going unverified
+        socketOptions.caBundle = systemCaBundle();
+        if (socketOptions.caBundle.empty()) PaperLogger.warn("No root certificates loaded; the TA server's certificate can't be verified and the connection will likely fail");
+
+        PaperLogger.info("Opening WebSocket to wss://{}:{}/", socketOptions.host, socketOptions.port);
+        std::string connectError;
+        if (!socket_.open(socketOptions, stop_, connectError)) {
+            PaperLogger.error("WebSocket connect failed: {}", connectError);
             connecting_ = false;
-            setStatus("Failed to initialize TLS socket");
+            if (!stop_) setStatus("Failed to connect: " + connectError);
             return;
         }
-
-        auto url = std::string("https://") + kServerHost + ":" + std::to_string(kServerPort) + "/";
-        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 1L);
-        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-        curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "TournamentAssistant Standalone");
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-
-        PaperLogger.info("Opening TLS connect-only stream to {}", url);
-        auto connectResult = curl_easy_perform(curl);
-        if (connectResult != CURLE_OK) {
-            PaperLogger.error("TLS connect failed: {}", curl_easy_strerror(connectResult));
-            curl_easy_cleanup(curl);
-            connecting_ = false;
-            setStatus(std::string("Failed to connect: ") + curl_easy_strerror(connectResult));
-            return;
-        }
-
-        curl_socket_t activeSocket = CURL_SOCKET_BAD;
-        curl_easy_getinfo(curl, CURLINFO_ACTIVESOCKET, &activeSocket);
-        socketFd_ = int(activeSocket);
-        {
-            std::scoped_lock lock(ioMutex_);
-            curl_ = curl;
-        }
-        PaperLogger.info("TLS connect succeeded activeSocket={}", socketFd_);
+        PaperLogger.info("WebSocket connected");
 
         connected_ = true;
         PaperLogger.info("Starting send, receive, and heartbeat threads");
@@ -852,14 +779,7 @@ namespace TA {
             if (receiveThread_.joinable()) receiveThread_.join();
             if (heartbeatThread_.joinable()) heartbeatThread_.join();
             if (sendThread_.joinable()) sendThread_.join();
-            {
-                std::scoped_lock lock(ioMutex_);
-                if (curl_) {
-                    curl_easy_cleanup(curl_);
-                    curl_ = nullptr;
-                }
-                socketFd_ = -1;
-            }
+            socket_.close();
             return;
         }
 
@@ -878,7 +798,7 @@ namespace TA {
                 tournament.settings.tournamentName,
                 tournament.settings.tournamentImage,
                 tournament.server.address,
-                tournament.server.port,
+                tournament.server.websocketPort,
                 tournament.settings.showTournamentButton,
                 tournament.settings.showQualifierButton,
                 tournament.users.size(),
@@ -894,14 +814,7 @@ namespace TA {
             if (receiveThread_.joinable()) receiveThread_.join();
             if (heartbeatThread_.joinable()) heartbeatThread_.join();
             if (sendThread_.joinable()) sendThread_.join();
-            {
-                std::scoped_lock lock(ioMutex_);
-                if (curl_) {
-                    curl_easy_cleanup(curl_);
-                    curl_ = nullptr;
-                }
-                socketFd_ = -1;
-            }
+            socket_.close();
             return;
         }
 
@@ -949,7 +862,8 @@ namespace TA {
             PaperLogger.error("sendPacket has empty auth token kind={} id='{}'", int(packet.kind), packet.id);
         }
 
-        auto bytes = Proto::wrapPacket(packet);
+        // One WebSocket message per packet, so no length prefix
+        auto bytes = Proto::encodePacket(packet);
         if (packet.kind != PacketKind::ReplayStream)
             PaperLogger.info("sendPacket kind={} id='{}' bytes={} requestKind={} pushKind={}", int(packet.kind), packet.id, bytes.size(), int(packet.request.kind), int(packet.push.kind));
         {
@@ -1048,9 +962,9 @@ namespace TA {
                 sendQueue_.pop_front();
             }
 
-            if (!sendAll(curl_, ioMutex_, stop_, bytes)) {
+            if (!socket_.send(bytes, stop_)) {
                 if (!stop_) {
-                    PaperLogger.error("Queued socket send failed");
+                    PaperLogger.error("Queued socket send failed: {}", socket_.lastError());
                     setStatus("Socket send failed");
                 }
                 connected_ = false;
@@ -1063,64 +977,26 @@ namespace TA {
 
     void Client::receiveLoop() {
         PaperLogger.info("receiveLoop started");
-        std::vector<uint8_t> accumulated;
-        std::array<uint8_t, 8192> buffer{};
+        std::vector<uint8_t> payload;
 
+        // Each binary message is one packet. They're handled here one at a time, in the order they arrived.
+        // Messages over kMaxPayloadSize make the socket close the connection, the same cap as the server and PC plugin
         while (connected_ && !stop_) {
-            size_t bytesRead = 0;
-            CURLcode recvResult;
-            {
-                std::scoped_lock lock(ioMutex_);
-                if (!curl_) break;
-                recvResult = curl_easy_recv(curl_, buffer.data(), buffer.size(), &bytesRead);
-            }
-
-            if (recvResult == CURLE_AGAIN) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                continue;
-            }
-
-            if (recvResult != CURLE_OK) {
-                PaperLogger.warn("receiveLoop curl_easy_recv ended result={} '{}'", int(recvResult), curl_easy_strerror(recvResult));
+            auto result = socket_.receive(payload, std::chrono::milliseconds(100));
+            if (result == WebSocket::ReceiveResult::Timeout) continue;
+            if (result == WebSocket::ReceiveResult::Closed) {
+                PaperLogger.warn("receiveLoop connection closed: {}", socket_.lastError());
                 break;
             }
 
-            if (bytesRead == 0) {
-                PaperLogger.warn("receiveLoop curl_easy_recv returned 0 bytes");
-                break;
+            PaperLogger.info("receiveLoop received a {} byte message", payload.size());
+            auto packet = Proto::decodePacket(payload);
+            if (packet) {
+                PaperLogger.info("receiveLoop decoded packet kind={} id='{}'", int(packet->kind), packet->id);
+                handlePacket(*packet);
+            } else {
+                PaperLogger.error("receiveLoop failed to decode packet payloadSize={}", payload.size());
             }
-            PaperLogger.info("receiveLoop read {} bytes", bytesRead);
-            accumulated.insert(accumulated.end(), buffer.begin(), buffer.begin() + bytesRead);
-
-            bool badPayloadSize = false;
-            while (accumulated.size() >= kHeaderSize) {
-                // Skip to the next "moon" in one erase instead of one byte at a time
-                auto start = findMagic(accumulated);
-                if (start > 0) accumulated.erase(accumulated.begin(), accumulated.begin() + start);
-                if (accumulated.size() < kHeaderSize) break;
-
-                uint32_t payloadSize = readLittleEndian32(accumulated, 4);
-                PaperLogger.info("receiveLoop payloadSize={} accumulated={}", payloadSize, accumulated.size());
-                // Same cap as the server and PC plugin. Without it, a bad size makes us buffer until the Quest runs out of memory
-                if (payloadSize > kMaxPayloadSize) {
-                    PaperLogger.error("receiveLoop payloadSize={} is over the {} byte cap, dropping connection", payloadSize, kMaxPayloadSize);
-                    badPayloadSize = true;
-                    break;
-                }
-                if (accumulated.size() < kHeaderSize + payloadSize) break;
-
-                std::vector<uint8_t> payload(accumulated.begin() + kHeaderSize, accumulated.begin() + kHeaderSize + payloadSize);
-                accumulated.erase(accumulated.begin(), accumulated.begin() + kHeaderSize + payloadSize);
-
-                auto packet = Proto::unwrapPacket(payload);
-                if (packet) {
-                    PaperLogger.info("receiveLoop decoded packet kind={} id='{}'", int(packet->kind), packet->id);
-                    handlePacket(*packet);
-                } else {
-                    PaperLogger.error("receiveLoop failed to decode packet payloadSize={}", payloadSize);
-                }
-            }
-            if (badPayloadSize) break;
         }
 
         connected_ = false;

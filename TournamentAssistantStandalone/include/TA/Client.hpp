@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TA/Models.hpp"
+#include "TA/WebSocket.hpp"
 
 #include "libcurl/shared/curl.h"
 
@@ -101,7 +102,6 @@ namespace TA {
         static std::string qualifierKey(std::string const& eventId, std::string const& mapId);
 
         mutable std::mutex mutex_;
-        mutable std::mutex ioMutex_;
         std::mutex sendQueueMutex_;
         std::condition_variable sendQueueCondition_;
         std::deque<std::vector<uint8_t>> sendQueue_;
@@ -120,8 +120,8 @@ namespace TA {
         std::map<std::string, DownloadState> downloadStatesByLevel_;
         std::map<std::string, std::promise<Response>> pendingResponses_;
 
-        int socketFd_ = -1;
-        CURL* curl_ = nullptr;
+        // The connection to the server's WebSocket endpoint, one protobuf Packet per binary message
+        WebSocket socket_;
         std::atomic<bool> connected_{false};
         std::atomic<bool> connecting_{false};
         std::atomic<bool> stop_{false};

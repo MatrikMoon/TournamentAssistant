@@ -5,7 +5,8 @@ namespace TA {
     // Quest standalone connects to the configured TA server with a BeatKhana game token. The token comes from
     // signing in with a code at beatkhana.com/otp and is kept on the headset until it runs out.
     constexpr const char* kServerHost = "server.tournamentassistant.net";
-    constexpr int kServerPort = 8675;
+    // The server's WebSocket port (MASTER_WEBSOCKET_PORT on PC). Its raw TLS port, 8675, is only for older clients
+    constexpr int kServerWebsocketPort = 8676;
     constexpr int kMasterApiPort = 8678;
     constexpr int kClientVersion = 1500;
     constexpr const char* kBeatKhanaDeviceCodeUrl = "https://api.beatkhana.com/game/otp";
