@@ -8,6 +8,7 @@
 
 #include "bsml/shared/BSML.hpp"
 #include "custom-types/shared/register.hpp"
+#include "reactive/ReactiveInit.hpp"
 #include "scotland2/shared/modloader.h"
 
 static modloader::ModInfo modInfo{MOD_ID, VERSION, 0};
@@ -31,6 +32,7 @@ MOD_EXTERN_FUNC void late_load() noexcept {
   TA::MidPlayModifiers::installHooks();
   TA::RealtimeScoreHooks::installHooks();
   custom_types::Register::AutoRegister();
+  reactive::Init();
   BSML::Init();
   BSML::Register::RegisterMainMenu<TA::TournamentViewController*>("TournamentAssistant", "TournamentAssistant", "Open TournamentAssistant");
 

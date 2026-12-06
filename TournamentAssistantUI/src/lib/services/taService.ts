@@ -23,6 +23,17 @@ import {
   Push_ReplaySubmitted,
 } from "tournament-assistant-client";
 
+export const withGameplayDefaults = (gameplayParameters: GameplayParameters): GameplayParameters => ({
+  ...gameplayParameters,
+  useSync: gameplayParameters.useSync ?? false,
+  countdownMs: gameplayParameters.countdownMs ?? 0,
+});
+
+const withMapDefaults = (map: Map): Map => ({
+  ...map,
+  gameplayParameters: map.gameplayParameters ? withGameplayDefaults(map.gameplayParameters) : undefined,
+});
+
 // Intended to act as an in-between between the UI and TAUI,
 // so that TAUI pages don't have to handle as much connection logic
 
@@ -481,7 +492,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
     playerIds: string[]
   ) {
     await this.ensureConnectedToServer(serverAddress, serverPort);
-    return this._client.playSong(tournamentId, gameplayParameters, playerIds);
+    return this._client.playSong(tournamentId, withGameplayDefaults(gameplayParameters), playerIds);
   }
 
   public async sendReturnToMenuCommand(
@@ -590,7 +601,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
     map: Map
   ) {
     await this.ensureConnectedToServer(serverAddress, serverPort);
-    return await this._client.setMatchMap(tournamentId, matchId, map);
+    return await this._client.setMatchMap(tournamentId, matchId, withMapDefaults(map));
   }
 
   public async deleteMatch(
@@ -621,7 +632,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
       tournamentId,
       name,
       infoChannelId,
-      maps,
+      maps.map(withMapDefaults),
       flags,
       sort,
       qualifierImage,
@@ -738,7 +749,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
     maps: Map[]
   ) {
     await this.ensureConnectedToServer(serverAddress, serverPort);
-    return await this._client.addQualifierMaps(tournamentId, qualifierId, maps);
+    return await this._client.addQualifierMaps(tournamentId, qualifierId, maps.map(withMapDefaults));
   }
 
   public async updateQualifierMap(
@@ -752,7 +763,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
     return await this._client.updateQualifierMap(
       tournamentId,
       qualifierId,
-      map
+      withMapDefaults(map)
     );
   }
 
@@ -1260,7 +1271,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
       tournamentId,
       name,
       image,
-      maps
+      maps.map(withMapDefaults)
     );
   }
 
@@ -1302,7 +1313,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
     maps: Map[]
   ) {
     await this.ensureConnectedToServer(serverAddress, serverPort);
-    return await this._client.addTournamentPoolMaps(tournamentId, poolId, maps);
+    return await this._client.addTournamentPoolMaps(tournamentId, poolId, maps.map(withMapDefaults));
   }
 
   public async updateTournamentPoolMap(
@@ -1316,7 +1327,7 @@ export class TAService extends CustomEventEmitter<TAServiceEvents> {
     return await this._client.updateTournamentPoolMap(
       tournamentId,
       poolId,
-      map
+      withMapDefaults(map)
     );
   }
 
