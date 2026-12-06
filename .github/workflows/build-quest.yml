@@ -33,8 +33,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      # qpm.json does not pin an NDK (workspace.ndk), so install one explicitly. r27c is the NDK the
-      # current Beat Saber Quest mod templates use.
+      # qpm.json does not pin an NDK (workspace.ndk), so install one explicitly. r27c (clang 18) is a
+      # choice made for CI, not taken from the project: align it with the NDK used for local builds.
       - name: Set up Android NDK
         id: ndk
         uses: nttld/setup-ndk@v1.6.0
