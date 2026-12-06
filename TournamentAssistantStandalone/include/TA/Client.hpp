@@ -5,6 +5,7 @@
 #include "libcurl/shared/curl.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -31,9 +32,12 @@ namespace TA {
 
         State state() const;
         std::string status() const;
+        // the code to enter at beatkhana.com/otp while signing in, empty otherwise
+        std::string pairingCode() const;
         std::string selectedTournamentId() const;
         std::string selfGuid() const;
         bool connected() const;
+        bool connecting() const { return connecting_; }
         bool inTournament() const;
         std::optional<Match> currentMatch() const;
         std::optional<Map> selectedMatchMap() const;
@@ -72,6 +76,10 @@ namespace TA {
         ~Client();
 
         void workerConnect();
+        bool pairWithBeatKhana();
+        void setPairingCode(std::string code);
+        // false if stop_ was set while waiting
+        bool sleepUnlessStopped(std::chrono::milliseconds duration);
         void receiveLoop();
         void heartbeatLoop();
         void sendLoop();
@@ -100,6 +108,7 @@ namespace TA {
         UiCallback uiCallback_;
         State state_;
         std::string status_ = "Not connected";
+        std::string pairingCode_;
         std::string selectedTournamentId_;
         std::string selfGuid_;
         std::optional<Prompt> activePrompt_;

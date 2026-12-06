@@ -561,6 +561,15 @@ namespace TA::Song {
         }
     }
 
+    namespace {
+        // main thread only
+        std::function<void()> detailsListener;
+    }
+
+    void setDetailsListener(std::function<void()> listener) {
+        detailsListener = std::move(listener);
+    }
+
     SongDetails detailsFor(GameplayParameters const& parameters) {
         auto key = detailsKey(parameters);
         std::scoped_lock lock(detailsMutex);
@@ -599,6 +608,9 @@ namespace TA::Song {
                 detailsCache[key] = details;
             }
             PaperLogger.info("requestDetails worker finished key='{}' status={} loaded={}", key, status, details.loaded);
+            BSML::MainThreadScheduler::Schedule([] {
+                if (detailsListener) detailsListener();
+            });
         }).detach();
     }
 
@@ -606,14 +618,23 @@ namespace TA::Song {
         return getLevelById(levelId) != nullptr;
     }
 
+    static void downloadAndInstall(std::string levelId, std::string customHostUrl, DownloadCallback callback);
+
     void ensureDownloaded(std::string levelId, std::string customHostUrl, DownloadCallback callback) {
         PaperLogger.info("ensureDownloaded levelId='{}' customHost='{}'", levelId, customHostUrl);
-        if (getLevelById(levelId)) {
-            PaperLogger.info("ensureDownloaded already installed '{}'", levelId);
-            if (callback) callback(true, "");
-            return;
-        }
+        // PlaySong and LoadSong arrive on the socket thread, and the SongCore lookup touches il2cpp objects.
+        // Do the lookup on the main thread so a song load never reads managed state off-thread
+        BSML::MainThreadScheduler::Schedule([levelId = std::move(levelId), customHostUrl = std::move(customHostUrl), callback = std::move(callback)]() mutable {
+            if (getLevelById(levelId)) {
+                PaperLogger.info("ensureDownloaded already installed '{}'", levelId);
+                if (callback) callback(true, "");
+                return;
+            }
+            downloadAndInstall(std::move(levelId), std::move(customHostUrl), std::move(callback));
+        });
+    }
 
+    static void downloadAndInstall(std::string levelId, std::string customHostUrl, DownloadCallback callback) {
         std::thread([levelId = std::move(levelId), customHostUrl = std::move(customHostUrl), callback = std::move(callback)] {
             PaperLogger.info("ensureDownloaded worker started levelId='{}'", levelId);
             auto hash = hashFromLevelId(levelId);

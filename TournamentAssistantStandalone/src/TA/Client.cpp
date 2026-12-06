@@ -13,9 +13,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -25,7 +27,6 @@ namespace TA {
         constexpr size_t kHeaderSize = 8;
         constexpr uint32_t kMaxPayloadSize = 16u * 1024u * 1024u; // Matches PacketWrapper.maxPayloadSize
         constexpr char kMagic[] = {'m', 'o', 'o', 'n'};
-        constexpr char const* kScoreSaberAuthPath = "/sdcard/ModData/com.beatgames.beatsaber/Mods/ScoreSaber/scoresaber_DO_NOT_SHARE.scary";
 
         std::once_flag curlInitFlag;
         std::mutex authTokenMutex;
@@ -257,104 +258,191 @@ namespace TA {
             beatKhanaPlatformUsername.clear();
         }
 
-        bool refreshBeatKhanaGameToken() {
+        // A stored token is thrown away this long before it runs out, so it never expires halfway through connecting
+        constexpr long long kTokenExpiryMarginSeconds = 60;
+        constexpr char const* kSignInRejected = "TournamentAssistant didn't accept your sign-in. Press Reconnect to sign in again";
+        constexpr char const* kCaDirectories[] = {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"};
+
+        std::optional<long long> extractJsonNumber(std::string const& json, std::string const& key) {
+            auto marker = "\"" + key + "\"";
+            auto keyPos = json.find(marker);
+            if (keyPos == std::string::npos) return std::nullopt;
+            auto colon = json.find(':', keyPos + marker.size());
+            if (colon == std::string::npos) return std::nullopt;
+            auto start = json.find_first_not_of(" \t\r\n", colon + 1);
+            if (start == std::string::npos) return std::nullopt;
+            char* end = nullptr;
+            auto value = std::strtoll(json.c_str() + start, &end, 10);
+            if (end == json.c_str() + start) return std::nullopt;
+            return value;
+        }
+
+        long long unixNow() {
+            return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        }
+
+        // The phone's own root certificates, so the requests that hand out the year-long token are checked against
+        // BeatKhana's real certificate. Empty if the store can't be read, and then those requests go unverified
+        std::string const& systemCaBundle() {
+            static std::string bundle;
+            static std::once_flag loaded;
+            std::call_once(loaded, [] {
+                for (auto const* directory : kCaDirectories) {
+                    size_t count = 0;
+                    try {
+                        for (auto const& entry : std::filesystem::directory_iterator(directory)) {
+                            auto pem = readTextFile(entry.path().string());
+                            if (pem.find("-----BEGIN CERTIFICATE-----") == std::string::npos) continue;
+                            bundle += pem;
+                            bundle += '\n';
+                            ++count;
+                        }
+                    } catch (std::exception const& e) {
+                        PaperLogger.warn("Couldn't read root certificates from '{}': {}", directory, e.what());
+                    }
+                    if (count > 0) {
+                        PaperLogger.info("Loaded {} root certificates from '{}'", count, directory);
+                        return;
+                    }
+                    bundle.clear();
+                }
+                PaperLogger.warn("No root certificates found; BeatKhana sign-in requests will not verify the server certificate");
+            });
+            return bundle;
+        }
+
+        struct HttpResult {
+            CURLcode result = CURLE_OK;
+            long status = 0;
+            std::string body;
+
+            bool ok() const { return result == CURLE_OK && status >= 200 && status < 300; }
+        };
+
+        int abortWhenStopped(void* clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+            return static_cast<std::atomic<bool> const*>(clientp)->load() ? 1 : 0;
+        }
+
+        // A JSON POST to BeatKhana that gives up as soon as stop is set, so leaving the menu never waits on it
+        HttpResult postBeatKhanaJson(char const* url, std::string const& body, std::atomic<bool> const& stop, long timeoutSeconds) {
             ensureCurlInitialized();
-            clearBeatKhanaGameToken();
-
-            PaperLogger.info("Reading ScoreSaber auth proof from '{}'", kScoreSaberAuthPath);
-            auto authFile = readTextFile(kScoreSaberAuthPath);
-            std::string proofPlayerId;
-            std::string proofNonce;
-            auto separator = authFile.find(':');
-            if (separator != std::string::npos) {
-                proofNonce = authFile.substr(0, separator);
-                proofPlayerId = authFile.substr(separator + 1);
-                trimInPlace(proofNonce);
-                trimInPlace(proofPlayerId);
-            }
-            PaperLogger.info("ScoreSaber proof parse result hasFile={} hasNonce={} hasPlayerId={} playerId='{}'", !authFile.empty(), !proofNonce.empty(), !proofPlayerId.empty(), proofPlayerId);
-            if (proofPlayerId.empty() || proofNonce.empty()) {
-                PaperLogger.error("BeatKhana game auth cannot continue because ScoreSaber proof data is missing or malformed");
-                return false;
-            }
-
-            std::ostringstream body;
-            body << "{"
-                 << "\"platform\":\"scoresaber\","
-                 << "\"platformId\":\"" << jsonEscape(proofPlayerId) << "\","
-                 << "\"platformUsername\":\"" << jsonEscape(proofPlayerId) << "\","
-                 << "\"proofProvider\":\"scoresaber\","
-                 << "\"proofPlayerId\":\"" << jsonEscape(proofPlayerId) << "\","
-                 << "\"proofNonce\":\"" << jsonEscape(proofNonce) << "\"";
-            body << "}";
-
-            std::string responseBody;
+            HttpResult out;
             auto* curl = curl_easy_init();
             if (!curl) {
-                PaperLogger.error("BeatKhana game auth failed because curl_easy_init failed");
-                return false;
+                out.result = CURLE_FAILED_INIT;
+                return out;
             }
 
             struct curl_slist* headers = nullptr;
             headers = curl_slist_append(headers, "Content-Type: application/json");
-            curl_easy_setopt(curl, CURLOPT_URL, kBeatKhanaGameAuthUrl);
+            curl_easy_setopt(curl, CURLOPT_URL, url);
             curl_easy_setopt(curl, CURLOPT_POST, 1L);
-            auto postBody = body.str();
-            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, postBody.c_str());
-            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, long(postBody.size()));
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, long(body.size()));
             curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
-            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+            curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSeconds);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, abortWhenStopped);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(&stop));
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWrite);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &responseBody);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out.body);
             curl_easy_setopt(curl, CURLOPT_USERAGENT, "TournamentAssistant Standalone");
 
-            PaperLogger.info("BeatKhana game auth POST endpoint='{}' playerId='{}'", kBeatKhanaGameAuthUrl, proofPlayerId);
-            auto result = curl_easy_perform(curl);
-            long httpCode = 0;
-            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+            auto const& caBundle = systemCaBundle();
+            curl_blob caBlob{const_cast<char*>(caBundle.data()), caBundle.size(), CURL_BLOB_NOCOPY};
+            if (!caBundle.empty() && curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &caBlob) == CURLE_OK) {
+                curl_easy_setopt(curl, CURLOPT_CAINFO, nullptr);
+                curl_easy_setopt(curl, CURLOPT_CAPATH, nullptr);
+                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+            } else {
+                // only reachable when the headset itself has no readable certificate store, which nobody on the network can cause
+                curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+            }
+
+            out.result = curl_easy_perform(curl);
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &out.status);
             curl_slist_free_all(headers);
             curl_easy_cleanup(curl);
-            PaperLogger.info("BeatKhana game auth response curl='{}' http={} bytes={}", curl_easy_strerror(result), httpCode, responseBody.size());
+            return out;
+        }
 
-            if (result != CURLE_OK || httpCode < 200 || httpCode >= 300) {
-                PaperLogger.error("BeatKhana game auth failed curl={} http={} body='{}'", curl_easy_strerror(result), httpCode, responseBody);
+        // Takes the token into use if it is still good for a while and says who it belongs to
+        bool adoptBeatKhanaGameToken(std::string const& token) {
+            auto payload = jwtPayloadJson(token);
+            if (payload.empty()) {
+                PaperLogger.warn("BeatKhana game token could not be decoded");
                 return false;
             }
-
-            auto token = extractJsonString(responseBody, "token");
-            if (token.empty()) {
-                PaperLogger.error("BeatKhana game auth response did not include token body='{}'", responseBody);
+            auto expiresAt = extractJsonNumber(payload, "exp");
+            if (!expiresAt || *expiresAt <= unixNow() + kTokenExpiryMarginSeconds) {
+                PaperLogger.info("BeatKhana game token has expired exp={}", expiresAt.value_or(0));
                 return false;
             }
-
-            auto tokenPayload = jwtPayloadJson(token);
-            auto tokenPlatformId = extractJsonString(tokenPayload, "platformId");
-            if (tokenPlatformId.empty()) tokenPlatformId = extractJsonString(tokenPayload, "ta:platform_id");
-            auto tokenUsername = extractJsonString(tokenPayload, "username");
-            if (tokenUsername.empty()) tokenUsername = extractJsonString(tokenPayload, "platformUsername");
-            if (tokenUsername.empty()) tokenUsername = tokenPlatformId.empty() ? proofPlayerId : tokenPlatformId;
-
-            if (tokenPayload.empty()) {
-                PaperLogger.warn("BeatKhana game auth token payload could not be decoded; falling back to proof player id for score identity");
-            } else if (tokenPlatformId.empty()) {
-                PaperLogger.warn("BeatKhana game auth token did not include platformId/ta:platform_id; falling back to proof player id for score identity");
+            auto platformId = extractJsonString(payload, "platformId");
+            if (platformId.empty()) platformId = extractJsonString(payload, "ta:platform_id");
+            if (platformId.empty()) {
+                PaperLogger.warn("BeatKhana game token has no platform id");
+                return false;
             }
+            auto username = extractJsonString(payload, "username");
+            if (username.empty()) username = extractJsonString(payload, "platformUsername");
+            if (username.empty()) username = platformId;
 
-            {
-                std::scoped_lock lock(authTokenMutex);
-                beatKhanaGameToken = token;
-                beatKhanaPlatformId = tokenPlatformId.empty() ? proofPlayerId : tokenPlatformId;
-                beatKhanaPlatformUsername = tokenUsername;
-            }
-            PaperLogger.info(
-                "BeatKhana game auth succeeded proofPlayerId='{}' scorePlatformId='{}' scoreUsername='{}'",
-                proofPlayerId,
-                tokenPlatformId.empty() ? proofPlayerId : tokenPlatformId,
-                tokenUsername
-            );
+            std::scoped_lock lock(authTokenMutex);
+            beatKhanaGameToken = token;
+            beatKhanaPlatformId = platformId;
+            beatKhanaPlatformUsername = username;
+            PaperLogger.info("BeatKhana game token in use platformId='{}' username='{}' exp={}", platformId, username, *expiresAt);
             return true;
+        }
+
+        void deleteStoredBeatKhanaGameToken() {
+            std::error_code error;
+            std::filesystem::remove(kBeatKhanaTokenPath, error);
+            std::filesystem::remove(std::string(kBeatKhanaTokenPath) + ".tmp", error);
+        }
+
+        bool storeBeatKhanaGameToken(std::string const& token) {
+            std::error_code error;
+            std::filesystem::path path(kBeatKhanaTokenPath);
+            std::filesystem::create_directories(path.parent_path(), error);
+            auto temporary = path.string() + ".tmp";
+            {
+                std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+                if (!file) return false;
+                file << token;
+                if (!file) return false;
+            }
+            std::filesystem::rename(temporary, path, error);
+            if (error) {
+                PaperLogger.error("Couldn't save the BeatKhana game token: {}", error.message());
+                return false;
+            }
+            return true;
+        }
+
+        // The token saved by an earlier sign-in. One that has run out or can't be read is deleted, so the game signs in again
+        bool loadStoredBeatKhanaGameToken() {
+            clearBeatKhanaGameToken();
+            auto token = readTextFile(kBeatKhanaTokenPath);
+            trimInPlace(token);
+            if (token.empty()) {
+                PaperLogger.info("No stored BeatKhana game token");
+                return false;
+            }
+            if (adoptBeatKhanaGameToken(token)) return true;
+            PaperLogger.info("Removing the stored BeatKhana game token, it has expired or is unreadable");
+            deleteStoredBeatKhanaGameToken();
+            return false;
+        }
+
+        bool isDeviceCode(std::string const& code) {
+            return code.size() == 6 && std::all_of(code.begin(), code.end(), [](char ch) {
+                return (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+            });
         }
 
         std::string fileName(char const* path) {
@@ -599,6 +687,91 @@ namespace TA {
         return user == tournament->users.end() ? nullptr : &*user;
     }
 
+    bool Client::sleepUnlessStopped(std::chrono::milliseconds duration) {
+        auto until = std::chrono::steady_clock::now() + duration;
+        while (!stop_ && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        return !stop_;
+    }
+
+    void Client::setPairingCode(std::string code) {
+        {
+            std::scoped_lock lock(mutex_);
+            if (pairingCode_ == code) return;
+            pairingCode_ = std::move(code);
+        }
+        notifyUi();
+    }
+
+    std::string Client::pairingCode() const {
+        std::scoped_lock lock(mutex_);
+        return pairingCode_;
+    }
+
+    // Device sign-in: BeatKhana hands out a short code, the player types it in at beatkhana.com/otp, and this keeps
+    // asking until BeatKhana answers with the game token. Only the secret that came with the code can collect the token,
+    // so seeing someone's code isn't enough to take it. Runs until it has a token or stop_ is set
+    bool Client::pairWithBeatKhana() {
+        int failures = 0;
+        while (!stop_) {
+            setPairingCode("");
+            setStatus("Getting a sign-in code from BeatKhana...");
+            auto request = postBeatKhanaJson(kBeatKhanaDeviceCodeUrl, "{}", stop_, 15L);
+            if (stop_) break;
+
+            auto code = extractJsonString(request.body, "code");
+            auto deviceSecret = extractJsonString(request.body, "deviceSecret");
+            if (!request.ok() || !isDeviceCode(code) || deviceSecret.empty()) {
+                ++failures;
+                PaperLogger.warn("BeatKhana sign-in code request failed curlCode={} http={}", int(request.result), request.status);
+                auto wait = request.status == 429 ? 60 : std::min(5 << std::min(failures - 1, 4), 60);
+                if (request.result != CURLE_OK) setStatus("Couldn't reach BeatKhana, retrying in " + std::to_string(wait) + "s");
+                else if (request.status == 429) setStatus("Too many sign-in codes requested, retrying in a minute");
+                else setStatus("BeatKhana couldn't make a sign-in code, retrying in " + std::to_string(wait) + "s");
+                if (!sleepUnlessStopped(std::chrono::seconds(wait))) break;
+                continue;
+            }
+            failures = 0;
+
+            auto pollInterval = std::clamp<long long>(extractJsonNumber(request.body, "pollIntervalSeconds").value_or(3), 2, 10);
+            auto lifetime = std::clamp<long long>(extractJsonNumber(request.body, "expiresInSeconds").value_or(600), 30, 3600);
+            auto expiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(lifetime);
+            auto pollBody = "{\"deviceSecret\":\"" + jsonEscape(deviceSecret) + "\"}";
+            PaperLogger.info("BeatKhana sign-in code issued, polling every {}s for {}s", pollInterval, lifetime);
+            setPairingCode(code);
+            setStatus("Go to beatkhana.com/otp and enter this code");
+
+            while (!stop_ && std::chrono::steady_clock::now() < expiresAt) {
+                if (!sleepUnlessStopped(std::chrono::seconds(pollInterval))) break;
+                auto poll = postBeatKhanaJson(kBeatKhanaDeviceCodePollUrl, pollBody, stop_, 10L);
+                if (stop_) break;
+                if (poll.status == 410) {
+                    PaperLogger.info("BeatKhana sign-in code expired");
+                    break;
+                }
+                if (!poll.ok()) {
+                    PaperLogger.warn("BeatKhana sign-in poll failed curlCode={} http={}", int(poll.result), poll.status);
+                    continue;
+                }
+
+                auto status = extractJsonString(poll.body, "status");
+                if (status == "pending") continue;
+                if (status != "approved") break;
+
+                auto token = extractJsonString(poll.body, "token");
+                if (!adoptBeatKhanaGameToken(token)) {
+                    PaperLogger.error("BeatKhana approved the sign-in but the token it sent is unusable");
+                    break;
+                }
+                if (!storeBeatKhanaGameToken(token)) PaperLogger.warn("BeatKhana game token works but couldn't be saved; the next start will ask to sign in again");
+                PaperLogger.info("BeatKhana device sign-in approved");
+                setPairingCode("");
+                return true;
+            }
+        }
+        setPairingCode("");
+        return false;
+    }
+
     void Client::workerConnect() {
         PaperLogger.info("workerConnect started host='{}' port={}", kServerHost, kServerPort);
         ensureCurlInitialized();
@@ -611,15 +784,14 @@ namespace TA {
             setStatus(std::string("Version out of date, please install the newest version at ") + kDownloadUrl);
             return;
         }
-        setStatus("Authenticating with BeatKhana...");
-        if (!refreshBeatKhanaGameToken()) {
-            PaperLogger.error("workerConnect aborting because BeatKhana game auth failed");
+        if (!loadStoredBeatKhanaGameToken() && !pairWithBeatKhana()) {
+            PaperLogger.info("workerConnect stopped while signing in with BeatKhana");
             connecting_ = false;
             connected_ = false;
-            setStatus("BeatKhana authentication failed");
             return;
         }
-        PaperLogger.info("BeatKhana game auth completed; continuing to TA socket connection");
+        PaperLogger.info("BeatKhana game token ready; continuing to TA socket connection");
+        setStatus("Connecting to TournamentAssistant...");
 
         auto* curl = curl_easy_init();
         if (!curl) {
@@ -1068,8 +1240,11 @@ namespace TA {
                 connected_ = false;
                 connecting_ = false;
                 sendQueueCondition_.notify_all();
-                failPendingResponses("Authorization required");
-                setStatus("Server requested Discord authorization. BeatKhana token was not accepted.");
+                // the saved sign-in is no good anymore, so the next connect asks for a new code
+                deleteStoredBeatKhanaGameToken();
+                clearBeatKhanaGameToken();
+                failPendingResponses(kSignInRejected);
+                setStatus(kSignInRejected);
             }
             return;
         }

@@ -6,6 +6,7 @@
 #include "GlobalNamespace/PauseController.hpp"
 #include "GlobalNamespace/LevelBar.hpp"
 #include "GlobalNamespace/PauseMenuManager.hpp"
+#include "GlobalNamespace/StandardLevelGameplayManager.hpp"
 #include "TMPro/TextMeshProUGUI.hpp"
 #include "UnityEngine/Camera.hpp"
 #include "UnityEngine/Color.hpp"
@@ -29,6 +30,7 @@
 #include "UnityEngine/UI/Button.hpp"
 
 #include "bsml/shared/BSML/MainThreadScheduler.hpp"
+#include "paper2_scotland2/shared/string_convert.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -57,6 +59,9 @@ namespace TA::StreamSync {
         bool oldDifficultyActive = true;
         bool pauseMenuTextCaptured = false;
         bool active = false;
+
+        // big maps can take a while to load, 0.25s * 160 = 40s
+        constexpr int kMaxPauseAttempts = 160;
 
         // countdown mode (main thread only)
         bool countdownMode = false;
@@ -304,6 +309,9 @@ namespace TA::StreamSync {
             if (!songNameText || !authorNameText) return;
 
             if (!pauseMenuTextCaptured) {
+                // PauseMenuManager.Start hasn't filled the level bar yet. Capturing now would restore
+                // the placeholder later, and Start would overwrite whatever we write
+                if (Paper::StringConvert::from_utf16(songNameText->get_text()) == "!Not Defined!") return;
                 oldSongNameText = songNameText->get_text();
                 oldAuthorNameText = authorNameText->get_text();
                 oldDifficultyActive = difficultyText && difficultyText->get_gameObject() ? difficultyText->get_gameObject()->get_activeSelf() : true;
@@ -349,19 +357,47 @@ namespace TA::StreamSync {
             });
         }
 
+        // Matches PC's AntiPause.WaitCanPause: the gameplay scene must be running before we can pause it.
+        // A PauseController found mid scene-load still has _paused at its default of 0, which is the
+        // Paused value, so checking _paused alone made an unpaused game look paused
+        bool gameplayRunning() {
+            auto managers = UnityEngine::Resources::FindObjectsOfTypeAll<GlobalNamespace::StandardLevelGameplayManager*>();
+            for (auto* manager : managers) {
+                if (!manager || !manager->get_isActiveAndEnabled()) continue;
+                auto state = manager->__cordl_internal_get__gameState();
+                if (state == GlobalNamespace::StandardLevelGameplayManager_GameState::Playing ||
+                    state == GlobalNamespace::StandardLevelGameplayManager_GameState::Paused) return true;
+            }
+            return false;
+        }
+
         bool pauseGame() {
+            if (!gameplayRunning()) {
+                PaperLogger.info("Streamsync pause deferred: gameplay is not running yet");
+                return false;
+            }
             auto controllers = UnityEngine::Resources::FindObjectsOfTypeAll<GlobalNamespace::PauseController*>();
             PaperLogger.info("Streamsync pause attempt controllers={}", controllers.size());
             for (auto* controller : controllers) {
-                if (!controller) continue;
-                captureAntiPause();
-                TA::AntiPause::setAllowPause(true);
-                controller->Pause();
-                TA::AntiPause::setAllowPause(false);
-                // wait until we're actually paused before starting the countdown
-                if (countdownMode && int32_t(controller->__cordl_internal_get__paused()) != 0) {
-                    PaperLogger.info("Countdown pause not taken yet, retrying");
-                    return false;
+                if (!controller || !controller->get_isActiveAndEnabled()) continue;
+                auto pausedState = controller->__cordl_internal_get__paused();
+                if (pausedState != GlobalNamespace::PauseController_PauseState::Paused) {
+                    if (pausedState != GlobalNamespace::PauseController_PauseState::Playing || !controller->get_canPause()) {
+                        PaperLogger.info("Streamsync pause deferred pausedState={} canPause={}", int32_t(pausedState), controller->get_canPause());
+                        return false;
+                    }
+                    captureAntiPause();
+                    TA::AntiPause::setAllowPause(true);
+                    controller->Pause();
+                    TA::AntiPause::setAllowPause(false);
+                    if (controller->__cordl_internal_get__paused() != GlobalNamespace::PauseController_PauseState::Paused) {
+                        PaperLogger.info("Streamsync pause not taken yet, retrying");
+                        return false;
+                    }
+                } else {
+                    // the player paused on their own, keep that pause
+                    captureAntiPause();
+                    TA::AntiPause::setAllowPause(false);
                 }
                 TA::AntiPause::setAllowContinueAfterPause(false);
                 TA::AntiPause::setAllowRestart(false);
@@ -453,10 +489,18 @@ namespace TA::StreamSync {
                 if (!active) return;
                 if (pauseGame()) {
                     if (countdownMode) startCountdownClock();
-                } else if (attempt < 40) {
+                } else if (attempt < kMaxPauseAttempts) {
                     schedulePauseAttempt(attempt + 1);
-                } else if (attempt >= 40) {
-                    PaperLogger.warn("Streamsync could not find a PauseController after repeated attempts");
+                } else if (!countdownMode) {
+                    PaperLogger.warn("Streamsync could not pause the game after repeated attempts");
+                } else {
+                    // never leave the player stuck: give back control rather than waiting forever
+                    PaperLogger.warn("Countdown could not pause the game after repeated attempts; letting the song play");
+                    active = false;
+                    countdownMode = false;
+                    countdownSession++;
+                    restorePauseMenuText();
+                    restoreAntiPause();
                 }
             });
         }

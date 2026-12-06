@@ -3,14 +3,19 @@ cmake_minimum_required(VERSION 3.22)
 option(QUEST "Build for quest" ON)
 
 # Globals
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED 20)
+# Reactive's components rely on deducing this
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
 set(SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set(INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
+set(REACTIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/reactive)
+set(YOGA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/yoga)
 
 add_compile_options(-frtti -fexceptions -fvisibility=hidden -fPIE -fPIC)
+# Reactive props are designated initializers in any order, like the C# object initializers they mirror
+add_compile_options(-Wno-reorder-init-list)
 add_compile_definitions(USE_CODEGEN_FIELDS)
 
 # Include. Include order matters!
@@ -54,6 +59,8 @@ set(COMPILE_ID ${CMAKE_PROJECT_NAME})
 RECURSE_FILES(cpp_file_list ${SOURCE_DIR}/*.cpp)
 RECURSE_FILES(c_file_list ${SOURCE_DIR}/*.c)
 list(APPEND c_file_list ${INCLUDE_DIR}/zip/src/zip.c)
+RECURSE_FILES(reactive_cpp_file_list ${REACTIVE_DIR}/src/*.cpp)
+list(APPEND cpp_file_list ${reactive_cpp_file_list})
 
 add_library(
         ${CMAKE_PROJECT_NAME}
@@ -70,6 +77,25 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${INCLUDE_DIR})
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${SHARED_DIR})
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${EXTERN_DIR}/includes/${CODEGEN_ID}/include)
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${INCLUDE_DIR}/zip/src)
+target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${REACTIVE_DIR}/shared)
+target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${REACTIVE_DIR}/src)
+
+# Yoga, Reactive's flexbox engine, built as a static lib and linked in
+add_subdirectory(${YOGA_DIR}/yoga ${CMAKE_CURRENT_BINARY_DIR}/yoga)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE yogacore)
+
+# Reactive's resource bundle, embedded as _binary_reactive_bundle_start/_end
+set(REACTIVE_BUNDLE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/binaryAssets/reactive.bundle.o)
+add_custom_command(
+        OUTPUT ${REACTIVE_BUNDLE_OBJECT}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/binaryAssets
+        COMMAND ${CMAKE_OBJCOPY} reactive.bundle ${REACTIVE_BUNDLE_OBJECT} --input-target binary --output-target elf64-aarch64
+        DEPENDS ${REACTIVE_DIR}/assets/reactive.bundle
+        WORKING_DIRECTORY ${REACTIVE_DIR}/assets
+)
+add_library(reactive_assets OBJECT ${REACTIVE_BUNDLE_OBJECT})
+set_target_properties(reactive_assets PROPERTIES LINKER_LANGUAGE CXX)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE reactive_assets ${REACTIVE_BUNDLE_OBJECT})
 
 # beatsaber hook inline hook
 

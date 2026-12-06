@@ -40,6 +40,8 @@ namespace TA::Song {
     };
 
     SongDetails detailsFor(GameplayParameters const& parameters);
+    // Called on the main thread whenever requested details finish loading. Pass nullptr to stop
+    void setDetailsListener(std::function<void()> listener);
     void requestDetails(GameplayParameters parameters);
     bool isDownloaded(std::string const& levelId);
     void ensureDownloaded(std::string levelId, std::string customHostUrl, DownloadCallback callback);
