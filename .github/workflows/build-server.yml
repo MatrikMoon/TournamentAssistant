@@ -1,0 +1,122 @@
+name: Build Server and .NET Tools
+
+# TournamentAssistantServer (self-contained single-file builds from its publish profiles and the Docker
+# image, which is built but never pushed), plus the other .NET projects: TAUpdater (Native AOT),
+# TARF and MockClientConsole.
+
+on:
+  push:
+    branches: [master, main]
+    paths: &dotnet-paths
+      - "TournamentAssistantServer/**"
+      - "TournamentAssistantShared/**"
+      - "TournamentAssistantDiscordBot/**"
+      - "TournamentAssistantProtos"
+      - "TAUpdater/**"
+      - "TARF/**"
+      - "MockClientConsole/**"
+      - "Directory.Build.props"
+      - ".dockerignore"
+      - ".github/workflows/build-server.yml"
+  pull_request:
+    branches: [master, main]
+    paths: *dotnet-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  linux:
+    name: Server (Linux) and tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Publish server (Linux profile)
+        run: >
+          dotnet publish TournamentAssistantServer/TournamentAssistantServer.csproj
+          -p:PublishProfile=Linux -o "$RUNNER_TEMP/server-linux"
+
+      - name: Build TARF and MockClientConsole
+        run: |
+          dotnet build TARF/TARF.csproj -c Release
+          dotnet build MockClientConsole/MockClientConsole.csproj -c Release
+
+      - name: Upload server (Linux)
+        uses: actions/upload-artifact@v7
+        with:
+          name: TournamentAssistantServer-linux-x64
+          path: |
+            ${{ runner.temp }}/server-linux/TournamentAssistantServer
+            ${{ runner.temp }}/server-linux/web.config
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Server (Windows) and TAUpdater
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Publish server (Windows profile)
+        run: >
+          dotnet publish TournamentAssistantServer/TournamentAssistantServer.csproj
+          -p:PublishProfile=Windows -o "${{ runner.temp }}/server-windows"
+
+      - name: Publish TAUpdater (Native AOT, Windows profile)
+        run: >
+          dotnet publish TAUpdater/TAUpdater.csproj
+          -p:PublishProfile=Windows -o "${{ runner.temp }}/taupdater"
+
+      - name: Upload server (Windows)
+        uses: actions/upload-artifact@v7
+        with:
+          name: TournamentAssistantServer-win-x64
+          path: |
+            ${{ runner.temp }}/server-windows/TournamentAssistantServer.exe
+            ${{ runner.temp }}/server-windows/web.config
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload TAUpdater
+        uses: actions/upload-artifact@v7
+        with:
+          name: TAUpdater-win-x64
+          path: ${{ runner.temp }}/taupdater/TAUpdater.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  docker:
+    name: Server Docker image (not pushed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Build image
+        run: docker build --file TournamentAssistantServer/Dockerfile --tag tournament-assistant-server:ci .
+
+      - name: Check the image starts
+        run: |
+          docker run --rm --entrypoint dotnet tournament-assistant-server:ci --list-runtimes
+          docker image ls tournament-assistant-server:ci
