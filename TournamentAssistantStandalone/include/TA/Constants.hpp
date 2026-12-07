@@ -8,7 +8,7 @@ namespace TA {
     // The server's WebSocket port (MASTER_WEBSOCKET_PORT on PC). Its raw TLS port, 8675, is only for older clients
     constexpr int kServerWebsocketPort = 8676;
     constexpr int kMasterApiPort = 8678;
-    constexpr int kClientVersion = 1500;
+    constexpr int kClientVersion = 1600;
     constexpr const char* kBeatKhanaDeviceCodeUrl = "https://api.beatkhana.com/game/otp";
     constexpr const char* kBeatKhanaDeviceCodePollUrl = "https://api.beatkhana.com/game/otp/poll";
     constexpr const char* kBeatKhanaTokenPath = "/sdcard/ModData/com.beatgames.beatsaber/Mods/TournamentAssistant/beatkhana_DO_NOT_SHARE.scary";

@@ -22,8 +22,8 @@ import {
   type Tournament,
 } from "moons-ta-client";
 
-export const mockClientVersion = "1.5.0";
-export const mockClientVersionCode = 1500;
+export const mockClientVersion = "1.6.0";
+export const mockClientVersionCode = 1600;
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "disconnected";
 export type ScoreAction = "goodCut" | "miss" | "badCut" | "bomb" | "wall";
