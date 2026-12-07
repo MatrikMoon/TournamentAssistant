@@ -941,6 +941,41 @@ namespace TA {
         }).detach();
     }
 
+    bool Client::submitSaber(std::string const& saberGuid, std::string const& fileName, std::vector<uint8_t> const& data, std::string& message) {
+        if (!connected_) {
+            message = "not connected";
+            return false;
+        }
+
+        constexpr size_t chunkSize = 512 * 1024;
+        auto uploadId = Proto::makePacketId();
+        auto chunkCount = int32_t((data.size() + chunkSize - 1) / chunkSize);
+
+        for (int32_t chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
+            auto offset = size_t(chunkIndex) * chunkSize;
+            Request request;
+            request.kind = RequestKind::SubmitSaber;
+            request.uploadId = uploadId;
+            request.saberGuid = saberGuid;
+            request.fileName = fileName;
+            request.chunkIndex = chunkIndex;
+            request.chunkCount = chunkCount;
+            request.totalSize = int64_t(data.size());
+            request.data.assign(data.begin() + offset, data.begin() + std::min(data.size(), offset + chunkSize));
+
+            auto future = sendRequest(std::move(request));
+            if (future.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
+                message = "timed out at chunk " + std::to_string(chunkIndex + 1) + " of " + std::to_string(chunkCount);
+                return false;
+            }
+            auto response = future.get();
+            message = response.message;
+            if (!isSuccess(response)) return false;
+            if (response.saberComplete) return true;
+        }
+        return false;
+    }
+
     void Client::sendReplayStream(std::vector<uint8_t> payload) {
         Packet packet;
         packet.kind = PacketKind::ReplayStream;

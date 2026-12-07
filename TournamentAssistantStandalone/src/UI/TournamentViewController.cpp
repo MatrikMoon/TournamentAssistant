@@ -1,7 +1,9 @@
 #include "TA/TournamentViewController.hpp"
 
 #include "TA/Client.hpp"
+#include "TA/SaberSharing.hpp"
 #include "TA/UI/ImageCache.hpp"
+#include "TA/UI/SaberConsentPrompt.hpp"
 #include "TA/UI/TournamentApp.hpp"
 #include "main.hpp"
 
@@ -13,6 +15,10 @@
 #include "GlobalNamespace/GameplayModifiersPanelController.hpp"
 #include "GlobalNamespace/GameplaySetupViewController.hpp"
 #include "GlobalNamespace/PlayerSettingsPanelController.hpp"
+#include "HMUI/HoverTextSetter.hpp"
+#include "TMPro/TextMeshProUGUI.hpp"
+#include "UnityEngine/Events/UnityAction_1.hpp"
+#include "UnityEngine/UI/Toggle.hpp"
 #include "UnityEngine/CanvasGroup.hpp"
 #include "UnityEngine/GameObject.hpp"
 #include "UnityEngine/RectTransform.hpp"
@@ -22,6 +28,7 @@
 #include "UnityEngine/UI/LayoutElement.hpp"
 
 #include "bsml/shared/BSML/MainThreadScheduler.hpp"
+#include "custom-types/shared/delegate.hpp"
 #include "paper2_scotland2/shared/string_convert.hpp"
 
 #include <cstdint>
@@ -47,6 +54,10 @@ namespace {
     SafePtrUnity<GlobalNamespace::GameplaySetupViewController> roomGameplaySetupViewController;
     bool roomSidePanelVisible = false;
     bool roomModifierTogglesHidden = false;
+    // TA's own "Share Custom Sabers" modifier, a copy of the Pro Mode toggle that only exists while the side panel is ours
+    SafePtrUnity<UnityEngine::GameObject> shareSabersToggleObject;
+    SafePtrUnity<UnityEngine::UI::Toggle> shareSabersToggle;
+    int saberSharingListener = 0;
     std::optional<bool> backButtonInteractable;
 
     TA::UI::TournamentApp* liveApp() {
@@ -105,21 +116,92 @@ namespace {
         if (layout) layout->set_ignoreLayout(!visible);
     }
 
+    void syncShareSabersToggle() {
+        if (shareSabersToggle) shareSabersToggle->SetIsOnWithoutNotify(TA::SaberSharing::enabled());
+    }
+
+    void destroyShareSabersToggle() {
+        if (shareSabersToggleObject) UnityEngine::Object::Destroy(shareSabersToggleObject.ptr());
+        shareSabersToggleObject.clear();
+        shareSabersToggle.clear();
+    }
+
+    // A copy of the Pro Mode toggle, icon and all, placed right after it. The copy loses its GameplayModifierToggle so the game
+    // doesn't reset its name to Pro Mode when it starts, and so nothing mistakes it for one of the game's modifiers
+    void createShareSabersToggle(GlobalNamespace::GameplayModifierToggle* proMode) {
+        if (shareSabersToggleObject) {
+            syncShareSabersToggle();
+            return;
+        }
+        if (!proMode) return;
+
+        auto* clone = UnityEngine::Object::Instantiate(proMode->get_gameObject(), proMode->get_transform()->get_parent(), false).ptr();
+        clone->set_name("TAShareCustomSabers");
+        clone->get_transform()->SetSiblingIndex(proMode->get_transform()->GetSiblingIndex() + 1);
+
+        auto* copiedModifier = clone->GetComponent<GlobalNamespace::GameplayModifierToggle*>();
+        if (!copiedModifier) {
+            UnityEngine::Object::Destroy(clone);
+            return;
+        }
+        auto nameText = copiedModifier->__cordl_internal_get__nameText();
+        auto multiplierText = copiedModifier->__cordl_internal_get__multiplierText();
+        auto hoverText = copiedModifier->__cordl_internal_get__hoverTextSetter();
+        auto toggle = copiedModifier->__cordl_internal_get__toggle();
+        UnityEngine::Object::DestroyImmediate(copiedModifier);
+
+        if (nameText) nameText->set_text(TA::SaberSharing::kModifierName);
+        if (multiplierText) multiplierText->get_gameObject()->SetActive(false);
+        if (hoverText) hoverText->set_text(TA::SaberSharing::kModifierHint);
+        if (!toggle) {
+            UnityEngine::Object::Destroy(clone);
+            return;
+        }
+
+        toggle->SetIsOnWithoutNotify(TA::SaberSharing::enabled());
+        toggle->onValueChanged->AddListener(custom_types::MakeDelegate<UnityEngine::Events::UnityAction_1<bool>*>(
+            std::function<void(bool)>([](bool on) { TA::SaberSharing::setEnabled(on); })));
+
+        // Pro Mode may be mid fade, the copy should simply be visible
+        setModifierToggleVisible(proMode, true);
+        if (auto* canvasGroup = clone->GetComponent<UnityEngine::CanvasGroup*>()) {
+            canvasGroup->set_alpha(1.0f);
+            canvasGroup->set_interactable(true);
+            canvasGroup->set_blocksRaycasts(true);
+        }
+        clone->SetActive(true);
+
+        shareSabersToggleObject = clone;
+        shareSabersToggle = toggle.ptr();
+        PaperLogger.info("Added the Share Custom Sabers modifier enabled={}", TA::SaberSharing::enabled());
+    }
+
     void hideRoomSidePanelModifiers(GlobalNamespace::GameplayModifiersPanelController* controller) {
-        if (!controller || roomModifierTogglesHidden) return;
+        if (!controller) return;
+        if (roomModifierTogglesHidden) {
+            syncShareSabersToggle();
+            return;
+        }
         auto toggles = controller->__cordl_internal_get__gameplayModifierToggles();
         PaperLogger.info("Hiding room modifier toggles count={}", toggles.size());
+        GlobalNamespace::GameplayModifierToggle* proMode = nullptr;
         for (auto toggleRef : toggles) {
             auto* toggle = toggleRef.ptr();
             if (!toggle) continue;
             auto name = Paper::StringConvert::from_utf16(toggle->get_name());
-            if (name == "ProMode") continue;
+            if (name == "ProMode") {
+                proMode = toggle;
+                continue;
+            }
             setModifierToggleVisible(toggle, false);
         }
+        createShareSabersToggle(proMode);
         roomModifierTogglesHidden = true;
     }
 
     void restoreRoomSidePanelModifiers() {
+        // Outside TournamentAssistant the panel belongs to the game again, without TA's modifier
+        destroyShareSabersToggle();
         if (!roomModifierTogglesHidden) return;
 
         // restore all toggles in the panel including custom ones cloned while hidden
@@ -149,7 +231,7 @@ namespace {
         roomGameplaySetupViewController.clear();
     }
 
-    void showRoomSidePanel(TA::TournamentViewController* controller, TA::Map const& map) {
+    void showRoomSidePanel(TA::TournamentViewController* controller) {
         if (!controller) return;
         auto* flowCoordinator = owningFlowCoordinator(controller);
         if (!flowCoordinator) return;
@@ -179,11 +261,7 @@ namespace {
         }
 
         clearRoomSidePanel();
-        PaperLogger.info(
-            "Showing TournamentAssistant room side panel for map='{}' levelId='{}'",
-            map.guid,
-            map.gameplayParameters.beatmap.levelId
-        );
+        PaperLogger.info("Showing the TournamentAssistant side panel");
         gameplaySetup->Setup(
             true,
             true,
@@ -263,6 +341,13 @@ namespace {
     }
 
     void activateUiController(TA::TournamentViewController* controller) {
+        // The answer to the saber question and the modifier both change what the app shows
+        if (!saberSharingListener) {
+            saberSharingListener = TA::SaberSharing::addListener([] {
+                syncShareSabersToggle();
+                refreshView();
+            });
+        }
         activeController = controller;
         ++controllerGeneration;
         backButtonInteractable.reset();
@@ -280,14 +365,21 @@ namespace {
         });
     }
 
-    // Everything outside the app's own canvas follows the snapshot: the left side panel and the back button
+    // Everything outside the app's own canvas follows the snapshot: the left side panel and the back button.
+    // The side panel is always there while TournamentAssistant is open, so the Share Custom Sabers modifier can always be reached
     void applySnapshot(TA::UI::Snapshot const& snapshot) {
         if (!activeController || !controllerInHierarchy) return;
         applyBackButton(!snapshot.match.has_value());
-        if (snapshot.page == TA::UI::Page::Room && snapshot.match && snapshot.roomSong) {
-            showRoomSidePanel(activeController.ptr(), snapshot.roomSong->map);
-        } else {
-            clearRoomSidePanel();
+        showRoomSidePanel(activeController.ptr());
+
+        // Upload the saber before a song is started, so the replay only has to pick up its guid.
+        // Checked again on every page change, which catches a saber picked in Qosmetics in the meantime
+        static std::optional<TA::UI::Page> preparedForPage;
+        if (snapshot.connected && snapshot.sharingSabers && snapshot.tournament && preparedForPage != snapshot.page) {
+            preparedForPage = snapshot.page;
+            TA::SaberSharing::prepare();
+        } else if (!snapshot.sharingSabers) {
+            preparedForPage.reset();
         }
     }
 
