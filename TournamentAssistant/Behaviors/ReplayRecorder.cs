@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Threading.Tasks;
 using IPA.Utilities;
 using TournamentAssistant.UnityUtilities;
+using TournamentAssistant.Utilities;
+using TournamentAssistantShared.Sabers;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.Tarf;
 using UnityEngine;
@@ -31,6 +33,7 @@ namespace TournamentAssistant.Behaviors
         private readonly TarfRecorder _recorder = new TarfRecorder();
         private readonly System.Collections.Generic.Dictionary<NoteData, NoteCutInfo> _badCutInfos = new System.Collections.Generic.Dictionary<NoteData, NoteCutInfo>();
         private Tarf.Header _header;
+        private Task<string> _sharedSaber;
         private PlayerTransforms _playerTransforms;
         private AudioTimeSyncController _audio;
         private ScoreController _score;
@@ -82,6 +85,9 @@ namespace TournamentAssistant.Behaviors
                 Logger.Error($"Replay recording could not start: {e.Message}");
                 yield break;
             }
+
+            // The saber in hand when the song starts. Usually it went up before the song, otherwise it uploads while playing
+            _sharedSaber = SaberSharing.GuidForReplay(Client);
 
             if (_beatmapObjects != null) _beatmapObjects.noteWasCutEvent += CollectBadCutInfo;
             if (_obstacles != null) _obstacles.headDidEnterObstacleEvent += HeadEnteredObstacle;
@@ -427,6 +433,7 @@ namespace TournamentAssistant.Behaviors
             if (_recorder.FrameCount == 0) return;
 
             var header = _header;
+            var sharedSaber = _sharedSaber;
             var recorder = _recorder;
             var client = Client;
             var tournamentId = Tournament.Guid;
@@ -450,6 +457,15 @@ namespace TournamentAssistant.Behaviors
                         {
                             Logger.Warning($"Failed to embed the map in the replay: {e.Message}");
                         }
+                    }
+
+                    // Only the guid goes into the replay, the saber itself is fetched from the server by it
+                    if (sharedSaber != null)
+                    {
+                        var finished = await Task.WhenAny(sharedSaber, Task.Delay(TimeSpan.FromSeconds(90)));
+                        var saberGuid = finished == sharedSaber && sharedSaber.Status == TaskStatus.RanToCompletion ? sharedSaber.Result : "";
+                        if (!string.IsNullOrEmpty(saberGuid)) header.CustomFields[SaberFiles.ReplayCustomField] = saberGuid;
+                        else if (finished != sharedSaber) Logger.Warning("The replay is saved without the shared saber, it did not finish uploading in time");
                     }
 
                     var data = recorder.Finish(header, footer);

@@ -7,6 +7,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using TournamentAssistant.UI.ViewControllers;
+using TournamentAssistant.UI;
 using TournamentAssistant.Utilities;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Utilities;
@@ -100,10 +101,14 @@ namespace TournamentAssistant.UI.FlowCoordinators
             {
                 toggle.gameObject.SetActive(false);
             }
+
+            ShareSabersModifier.Add(controller, Client);
         }
 
         private void ReenableDisallowedModifierToggles(GameplayModifiersPanelController controller)
         {
+            ShareSabersModifier.Remove();
+
             var toggles = controller.GetField<GameplayModifierToggle[]>("_gameplayModifierToggles");
 
             if (toggles != null)

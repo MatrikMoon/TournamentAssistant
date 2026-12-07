@@ -302,9 +302,18 @@
     <Compile Include="UI\FlowCoordinators\ModeSelectionCoordinator.cs" />
     <Compile Include="Utilities\SongUtils.cs" />
     <Compile Include="Utilities\Updater.cs" />
+    <Compile Include="Utilities\SaberSharing.cs" />
+    <Compile Include="UI\SaberSharingUI.cs" />
+    <Compile Include="UI\SaberConsentScreen.cs" />
+    <Compile Include="UI\ViewControllers\SaberConsent.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="manifest.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="UI\ViewControllers\SaberConsent.bsml">
+      <DependentUpon>SaberConsent.cs</DependentUpon>
+    </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="UI\ViewControllers\CustomLeaderboard.bsml">

@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Timers;
 using TournamentAssistant.Interop;
 using TournamentAssistant.UI.ViewControllers;
+using TournamentAssistant.UI;
 using TournamentAssistant.UnityUtilities;
 using TournamentAssistant.Utilities;
 using TournamentAssistantShared.Models;
@@ -217,10 +218,14 @@ namespace TournamentAssistant.UI.FlowCoordinators
             {
                 toggle.gameObject.SetActive(false);
             }
+
+            ShareSabersModifier.Add(controller, Client);
         }
 
         private void ReenableDisallowedModifierToggles(GameplayModifiersPanelController controller)
         {
+            ShareSabersModifier.Remove();
+
             var toggles = controller.GetField<GameplayModifierToggle[]>("_gameplayModifierToggles");
 
             if (toggles != null)
@@ -453,6 +458,9 @@ namespace TournamentAssistant.UI.FlowCoordinators
             {
                 await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
                 {
+                    // The coordinator picked a song, so a play is coming: get the shared saber onto the server before it starts
+                    SaberSharing.Prepare(Client);
+
                     // If the player is still on the results screen, go ahead and boot them out
                     if (_resultsViewController.isInViewControllerHierarchy)
                     {

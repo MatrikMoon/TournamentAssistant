@@ -54,5 +54,14 @@
 	"gathering_tournament_list": "Gathering Tournament List...",
 	"get_ready": "Get ready",
 	"starting_in": "Starting in",
-	"failed_to_get_tournaments": "Failed to get tournaments. Check your internet connection"
+	"failed_to_get_tournaments": "Failed to get tournaments. Check your internet connection",
+	"saber_sharing_title": "TournamentAssistant",
+	"saber_sharing_question": "Would you like to share your custom saber file and put it into your recorded replay files?",
+	"saber_sharing_details": "If you say yes, the saber you play with is uploaded to the TournamentAssistant server whenever a tournament records your replay, and anyone with access to the replay can download it. You can change this at any time with the \"Share Custom Sabers\" modifier.",
+	"saber_sharing_yes": "Yes, share my sabers",
+	"saber_sharing_no": "No, keep them private",
+	"saber_sharing_answer_first": "Answer the custom saber question first",
+	"saber_sharing_warning": "WARNING: You are about to share your custom sabers with everyone who has access. Disable \"Share Custom Sabers\" in the modifiers tab",
+	"share_custom_sabers": "Share Custom Sabers",
+	"share_custom_sabers_hint": "Uploads your custom saber with your tournament replays, so anyone with access to the replay can download it"
 }

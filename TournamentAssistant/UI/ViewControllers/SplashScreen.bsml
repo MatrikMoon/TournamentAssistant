@@ -4,6 +4,9 @@
   <horizontal bg='panel-top' pad-left='10' pad-right='10' horizontal-fit='PreferredSize'>
     <text id='title-text' text='~title-text-string' align='Center' font-size='10'></text>
   </horizontal>
+  <horizontal pad-left='6' pad-right='6' pad-top='2' pad-bottom='2' horizontal-fit='PreferredSize' vertical-fit='PreferredSize'>
+    <text id='saber-warning-text' text='' align='Center' font-size='5' word-wrapping='true' pref-width='120' active='false'></text>
+  </horizontal>
   <horizontal bg='round-rect-panel' id='splash-background' pad='8'>
     <text id='status-text' text='~status-text-string'></text>
   </horizontal>

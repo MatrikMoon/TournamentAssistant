@@ -19,6 +19,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TMPro;
+using TournamentAssistant.UI;
 using TournamentAssistant.Utilities;
 using TournamentAssistantShared.Models;
 using UnityEngine;
@@ -77,6 +78,8 @@ namespace TournamentAssistant.UI.ViewControllers
         [UIComponent("level-details-rect")]
         public RectTransform levelDetailsRect;
 
+        [UIComponent("saber-warning-text")]
+        public TextMeshProUGUI saberWarningText;
         [UIComponent("song-name-text")]
         public TextMeshProUGUI songNameText;
         [UIComponent("duration-text")]
@@ -127,6 +130,7 @@ namespace TournamentAssistant.UI.ViewControllers
         public void SetupViewController()
         {
             _playerDataModel = Resources.FindObjectsOfTypeAll<PlayerDataModel>().First();
+            SaberSharingWarning.Attach(this, saberWarningText);
             levelCoverImage.color = new Color(0.5f, 0.5f, 0.5f, 0.5f);
             charactertisticControlBlocker.color = new Color(1f, 1f, 1f, 0f);
             //charactertisticControlBlocker.material = Resources.FindObjectsOfTypeAll<Material>().FirstOrDefault(x => x.name == "UINoGlow");
