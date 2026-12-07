@@ -364,6 +364,46 @@ namespace TournamentAssistantShared
             return lastResponse;
         }
 
+        // Uploads a custom saber file in chunks. The server answers the first chunk straight away when it already has the saber, then nothing more is sent.
+        // Returns the last response, which has complete set once the server has the saber
+        public async Task<Response> SubmitSaber(string saberGuid, string fileName, byte[] data)
+        {
+            const int chunkSize = 512 * 1024;
+            var uploadId = Guid.NewGuid().ToString("N");
+            var chunkCount = (data.Length + chunkSize - 1) / chunkSize;
+
+            Response lastResponse = null;
+            for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+            {
+                var offset = chunkIndex * chunkSize;
+                var chunk = new byte[Math.Min(chunkSize, data.Length - offset)];
+                Array.Copy(data, offset, chunk, 0, chunk.Length);
+
+                var responses = await SendRequest(new Request
+                {
+                    submit_saber = new Request.SubmitSaber
+                    {
+                        UploadId = uploadId,
+                        SaberGuid = saberGuid,
+                        FileName = fileName,
+                        ChunkIndex = chunkIndex,
+                        ChunkCount = chunkCount,
+                        TotalSize = data.Length,
+                        Data = chunk,
+                    }
+                });
+
+                lastResponse = responses.Length > 0 ? responses[0].response : null;
+                if (lastResponse?.Type != Response.ResponseType.Success)
+                {
+                    throw new Exception($"Saber upload failed at chunk {chunkIndex + 1} of {chunkCount}: {lastResponse?.submit_saber?.Message ?? "server timed out"}");
+                }
+                if (lastResponse.submit_saber?.Complete == true) break;
+            }
+
+            return lastResponse;
+        }
+
         public Task SendRealtimeScore(string[] recipients, RealtimeScore score)
         {
             return Send(recipients, new Packet

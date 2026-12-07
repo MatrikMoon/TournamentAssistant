@@ -13,6 +13,12 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       DOTNET_EnableDiagnostics: "0"
+      # File storage. Empty values fall back to serverConfig.json (s3Endpoint, s3Bucket, s3Region, s3AccessKey, s3SecretKey)
+      TA_S3_ENDPOINT: ${TA_S3_ENDPOINT:-}
+      TA_S3_BUCKET: ${TA_S3_BUCKET:-}
+      TA_S3_REGION: ${TA_S3_REGION:-}
+      TA_S3_ACCESS_KEY: ${TA_S3_ACCESS_KEY:-}
+      TA_S3_SECRET_KEY: ${TA_S3_SECRET_KEY:-}
     ports:
       # Raw TLS game-client traffic. Never place this behind an HTTP proxy.
       - "${TA_RAW_BIND:-0.0.0.0}:${TA_RAW_PORT:-8675}:8675"

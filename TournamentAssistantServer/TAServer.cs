@@ -16,6 +16,7 @@ using System.Security.Cryptography.X509Certificates;
 using TournamentAssistantShared.Models.Replay;
 using TournamentAssistantServer.Models;
 using TournamentAssistantServer.Webhooks;
+using TournamentAssistantServer.FileStorage;
 using TournamentAssistantServer.Replays;
 
 namespace TournamentAssistantServer
@@ -46,11 +47,16 @@ namespace TournamentAssistantServer
         private WebhookService WebhookService { get; set; }
         private ReplayStorage ReplayStorage { get; set; }
         private ReplayUploads ReplayUploads { get; set; }
+        private FileService FileService { get; set; }
+        private SaberUploads SaberUploads { get; set; }
         private Scheduler Scheduler { get; set; }
 
         private ServerConfig Config { get; set; }
 
         public string ReplayDownloadBaseUrl => Config.ReplayDownloadBaseUrl;
+
+        // The public address of the REST API, used in links to stored files
+        public string ApiBaseUrl => Config.ReplayDownloadBaseUrl;
 
         public X509Certificate2 GetApiCertificate()
         {
@@ -72,6 +78,25 @@ namespace TournamentAssistantServer
             Config = new ServerConfig(botTokenArg);
         }
 
+        private FileService CreateFileService()
+        {
+            var store = new FileStore("files/FileDatabase.db");
+            var local = new LocalObjectStorage(FileService.LocalRoot);
+
+            S3ObjectStorage s3 = null;
+            if (Config.S3Configured)
+            {
+                s3 = new S3ObjectStorage(Config.S3Endpoint, Config.S3Region, Config.S3Bucket, Config.S3AccessKey, Config.S3SecretKey);
+                Logger.Info($"Storing files in {s3.Description}");
+            }
+            else
+            {
+                Logger.Info($"No S3 access key is configured (s3AccessKey in serverConfig.json), storing files in {local.Description}");
+            }
+
+            return new FileService(store, local, s3);
+        }
+
         public void RegisterHandlerService(PacketService.PacketService packetService)
         {
             server.PacketReceived += packetService.ParseMessage;
@@ -90,11 +115,22 @@ namespace TournamentAssistantServer
             // Load saved tournaments from database
             await StateManager.LoadSavedTournaments();
 
+            // Set up file storage: images, custom sabers and replays
+            FileService = CreateFileService();
+            SaberUploads = new SaberUploads();
+
             // Set up replay storage, and the jobs that hide inactive tournaments and remove old replays
-            ReplayStorage = new ReplayStorage(Config.ReplayDatabaseUrl);
+            ReplayStorage = new ReplayStorage(Config.ReplayDatabaseUrl, FileService);
             ReplayUploads = new ReplayUploads();
-            Scheduler = new Scheduler(StateManager, DatabaseService, ReplayStorage, ReplayUploads);
+            Scheduler = new Scheduler(StateManager, DatabaseService, ReplayStorage, ReplayUploads, SaberUploads);
             Scheduler.Start();
+
+            // Files kept by older versions move to the bucket in the background, the server doesn't have to wait for it
+            _ = Task.Run(async () =>
+            {
+                await FileService.MigrateLocalFiles();
+                await ReplayStorage.MigrateToObjectStorage();
+            });
 
             // Set up Authorization Manager
             AuthorizationService = new AuthorizationService(DatabaseService, Config.ServerCert, Config.BeatKhanaPublicKey, Config.PluginCert, Config.MockCert);
@@ -144,7 +180,9 @@ namespace TournamentAssistantServer
                 .AddSingleton(DatabaseService)
                 .AddSingleton(AuthorizationService)
                 .AddSingleton(ReplayStorage)
-                .AddSingleton(ReplayUploads);
+                .AddSingleton(ReplayUploads)
+                .AddSingleton(FileService)
+                .AddSingleton(SaberUploads);
 
             if (QualifierBot != null)
             {

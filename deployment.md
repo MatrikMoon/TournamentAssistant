@@ -271,6 +271,26 @@ Tournaments with replay recording on keep their players' replays in Postgres. Ad
 
 `replayDownloadBaseUrl` is only needed behind a reverse proxy, it defaults to `https://<serverAddress>:8678`. Without a database, or while it can't be reached, replays aren't stored and are only passed on once to webhooks and admins that are connected.
 
+### File storage (S3)
+
+Uploaded images, shared custom sabers and replays are kept in an S3 compatible bucket (the default is the self hosted SeaweedFS at `https://api.s3.beatkhana.com`, bucket `tournamentassistant`). Add the keys to `serverConfig.json`, or set them in `.env` as `TA_S3_ENDPOINT`, `TA_S3_BUCKET`, `TA_S3_REGION`, `TA_S3_ACCESS_KEY` and `TA_S3_SECRET_KEY`, which take precedence:
+
+```json
+{
+  "s3Endpoint": "https://api.s3.beatkhana.com",
+  "s3Bucket": "tournamentassistant",
+  "s3Region": "us-east-1",
+  "s3AccessKey": "ACCESS_KEY",
+  "s3SecretKey": "SECRET_KEY"
+}
+```
+
+Objects are stored as `images/<guid>`, `sabers/<guid>.<saber|whacker|qsaber>` and `replays/<tournament>/<guid>.tarf`. Where every file lives is indexed in `files/FileDatabase.db` (SQLite). Without keys, files stay on local disk under `files/FileServerContent`, as before.
+
+On every start the server moves what is still local to the bucket in the background: images from `files/FileServerContent` (the originals are kept in `files/FileServerContent/.migrated`) and replays still held in Postgres. Files already in the bucket with the same size are not uploaded again, so restarts never duplicate anything.
+
+Shared sabers are named by their content (a guid made from the file's SHA-256), so the same saber is only stored once. Anyone can download one with `GET /api/sabers/<guid>`; replays reference it in their header's custom fields as `sabers: <guid>`.
+
 Direct TLS produces settings equivalent to:
 
 ```json

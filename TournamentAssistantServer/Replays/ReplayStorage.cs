@@ -3,13 +3,15 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.IO;
 using System.Threading.Tasks;
+using TournamentAssistantServer.FileStorage;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 
 namespace TournamentAssistantServer.Replays
 {
-    // Keeps submitted replays in a postgres database
+    // Keeps the details of submitted replays in a postgres database, and the replays themselves in the S3 bucket. Without a bucket they're kept in the database too
     // When no database is configured or it can't be reached, nothing is stored and lists come back empty. The server keeps running either way
     public class ReplayStorage
     {
@@ -36,17 +38,25 @@ namespace TournamentAssistantServer.Replays
             );
             CREATE INDEX ta_replays_tournament ON ta_replays (tournament_id, submitted_at DESC);
             CREATE INDEX ta_replays_expires ON ta_replays (expires_at);",
+
+            // Replays moved to the S3 bucket. storage_key is set for those, data for the ones still in the database
+            @"ALTER TABLE ta_replays ALTER COLUMN data DROP NOT NULL;
+            ALTER TABLE ta_replays ADD COLUMN storage_key text;",
         };
 
         private readonly string _connectionString;
+        private readonly FileService _files;
+        private readonly SemaphoreSlim _objectMigrationLock = new SemaphoreSlim(1, 1);
         private readonly SemaphoreSlim _migrationLock = new SemaphoreSlim(1, 1);
         private bool _migrated;
         private DateTime _lastFailureLog = DateTime.MinValue;
 
         public bool IsConfigured => _connectionString != null;
 
-        public ReplayStorage(string databaseUrl)
+        public ReplayStorage(string databaseUrl, FileService files)
         {
+            _files = files;
+
             if (string.IsNullOrWhiteSpace(databaseUrl))
             {
                 Logger.Info("No replay database is configured, submitted replays will only be passed on to listeners");
@@ -80,8 +90,17 @@ namespace TournamentAssistantServer.Replays
             return await Run(false, async connection =>
             {
                 replay.Guid = Guid.NewGuid().ToString();
+
+                // With a bucket, the database only keeps the details
+                string storageKey = null;
+                if (_files != null && _files.HasS3)
+                {
+                    storageKey = FileService.ReplayKey(replay.TournamentId, replay.Guid);
+                    await _files.Save(FileKinds.Replay, replay.Guid, storageKey, replay.FileName, "application/octet-stream", data, replay.PlatformId);
+                }
+
                 using var command = new NpgsqlCommand(
-                    $"INSERT INTO ta_replays ({Columns}, data) VALUES (@guid, @tournament_id, @match_id, @file_name, @platform_id, @player_name, @map_hash, @characteristic, @difficulty, @recorded_at, @submitted_at, @expires_at, @size, @data)",
+                    $"INSERT INTO ta_replays ({Columns}, data, storage_key) VALUES (@guid, @tournament_id, @match_id, @file_name, @platform_id, @player_name, @map_hash, @characteristic, @difficulty, @recorded_at, @submitted_at, @expires_at, @size, @data, @storage_key)",
                     connection);
                 command.Parameters.AddWithValue("guid", Guid.Parse(replay.Guid));
                 command.Parameters.AddWithValue("tournament_id", replay.TournamentId);
@@ -96,8 +115,18 @@ namespace TournamentAssistantServer.Replays
                 command.Parameters.AddWithValue("submitted_at", replay.SubmittedAt);
                 command.Parameters.AddWithValue("expires_at", replay.ExpiresAt);
                 command.Parameters.AddWithValue("size", (long)data.Length);
-                command.Parameters.AddWithValue("data", data);
-                await command.ExecuteNonQueryAsync();
+                command.Parameters.AddWithValue("data", storageKey == null ? (object)data : DBNull.Value);
+                command.Parameters.AddWithValue("storage_key", (object)storageKey ?? DBNull.Value);
+                try
+                {
+                    await command.ExecuteNonQueryAsync();
+                }
+                catch
+                {
+                    // Don't leave the uploaded replay behind without anything pointing at it
+                    if (storageKey != null) await DeleteObject(replay.Guid);
+                    throw;
+                }
                 return true;
             });
         }
@@ -141,15 +170,36 @@ namespace TournamentAssistantServer.Replays
 
             return await Run<(ReplayRecording, byte[])?>(null, async connection =>
             {
-                using var command = new NpgsqlCommand(
-                    $"SELECT {Columns}, data FROM ta_replays WHERE tournament_id = @tournament_id AND guid = @guid",
-                    connection);
-                command.Parameters.AddWithValue("tournament_id", tournamentId);
-                command.Parameters.AddWithValue("guid", guid);
+                ReplayRecording replay;
+                byte[] data;
+                using (var command = new NpgsqlCommand(
+                    $"SELECT {Columns}, data, storage_key FROM ta_replays WHERE tournament_id = @tournament_id AND guid = @guid",
+                    connection))
+                {
+                    command.Parameters.AddWithValue("tournament_id", tournamentId);
+                    command.Parameters.AddWithValue("guid", guid);
 
-                using var reader = await command.ExecuteReaderAsync();
-                if (!await reader.ReadAsync()) return null;
-                return (ReadReplay(reader), (byte[])reader["data"]);
+                    using var reader = await command.ExecuteReaderAsync();
+                    if (!await reader.ReadAsync()) return null;
+                    replay = ReadReplay(reader);
+                    data = reader["data"] as byte[];
+                }
+
+                if (data == null)
+                {
+                    var stored = _files == null ? null : await _files.Open(replay.Guid, FileKinds.Replay);
+                    if (stored == null)
+                    {
+                        Logger.Warning($"Replay {replay.Guid} has no data in the database or file storage");
+                        return null;
+                    }
+
+                    using var contents = stored.Value.Contents;
+                    using var memory = new MemoryStream();
+                    await contents.CopyToAsync(memory);
+                    data = memory.ToArray();
+                }
+                return (replay, data);
             });
         }
 
@@ -159,10 +209,10 @@ namespace TournamentAssistantServer.Replays
 
             return await Run(false, async connection =>
             {
-                using var command = new NpgsqlCommand("DELETE FROM ta_replays WHERE tournament_id = @tournament_id AND guid = @guid", connection);
+                using var command = new NpgsqlCommand("DELETE FROM ta_replays WHERE tournament_id = @tournament_id AND guid = @guid RETURNING guid, storage_key", connection);
                 command.Parameters.AddWithValue("tournament_id", tournamentId);
                 command.Parameters.AddWithValue("guid", guid);
-                return await command.ExecuteNonQueryAsync() > 0;
+                return await DeleteObjects(command) > 0;
             });
         }
 
@@ -170,9 +220,9 @@ namespace TournamentAssistantServer.Replays
         {
             return await Run(0, async connection =>
             {
-                using var command = new NpgsqlCommand("DELETE FROM ta_replays WHERE expires_at <= @now", connection);
+                using var command = new NpgsqlCommand("DELETE FROM ta_replays WHERE expires_at <= @now RETURNING guid, storage_key", connection);
                 command.Parameters.AddWithValue("now", now);
-                return await command.ExecuteNonQueryAsync();
+                return await DeleteObjects(command);
             });
         }
 
@@ -182,10 +232,94 @@ namespace TournamentAssistantServer.Replays
             var tournamentIds = existingTournamentIds.ToArray();
             return await Run(0, async connection =>
             {
-                using var command = new NpgsqlCommand("DELETE FROM ta_replays WHERE NOT (tournament_id = ANY(@tournament_ids))", connection);
+                using var command = new NpgsqlCommand("DELETE FROM ta_replays WHERE NOT (tournament_id = ANY(@tournament_ids)) RETURNING guid, storage_key", connection);
                 command.Parameters.AddWithValue("tournament_ids", tournamentIds);
-                return await command.ExecuteNonQueryAsync();
+                return await DeleteObjects(command);
             });
+        }
+
+        // Runs a DELETE ... RETURNING guid, storage_key and removes the stored files of the deleted rows. Returns how many rows were deleted
+        private async Task<int> DeleteObjects(NpgsqlCommand command)
+        {
+            var deleted = new List<(Guid Guid, string StorageKey)>();
+            using (var reader = await command.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    deleted.Add((reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+                }
+            }
+
+            foreach (var row in deleted.Where(x => x.StorageKey != null))
+            {
+                await DeleteObject(row.Guid.ToString());
+            }
+            return deleted.Count;
+        }
+
+        private async Task DeleteObject(string guid)
+        {
+            if (_files == null) return;
+            try
+            {
+                await _files.Delete(guid);
+            }
+            catch (Exception e)
+            {
+                // The row is gone either way. An object left behind only costs space
+                Logger.Warning($"Could not delete the stored file of replay {guid}: {e.Message}");
+            }
+        }
+
+        // Moves replays still kept in the database to the bucket, a few at a time so a large backlog doesn't need much memory.
+        // A replay is only taken out of the database once its upload is checked, and replays already moved are skipped, so this can run on every start
+        public async Task MigrateToObjectStorage()
+        {
+            if (!IsConfigured || _files == null || !_files.HasS3) return;
+            if (!await _objectMigrationLock.WaitAsync(0)) return;
+
+            try
+            {
+                var moved = 0;
+                while (true)
+                {
+                    var batch = await Run(-1, async connection =>
+                    {
+                        var rows = new List<(ReplayRecording Replay, byte[] Data)>();
+                        using (var select = new NpgsqlCommand($"SELECT {Columns}, data FROM ta_replays WHERE data IS NOT NULL ORDER BY submitted_at LIMIT 10", connection))
+                        using (var reader = await select.ExecuteReaderAsync())
+                        {
+                            while (await reader.ReadAsync()) rows.Add((ReadReplay(reader), (byte[])reader["data"]));
+                        }
+
+                        foreach (var (replay, data) in rows)
+                        {
+                            var key = FileService.ReplayKey(replay.TournamentId, replay.Guid);
+                            var record = await _files.Save(FileKinds.Replay, replay.Guid, key, replay.FileName, "application/octet-stream", data, replay.PlatformId);
+                            if (await _files.S3.Size(key) != data.Length) throw new IOException($"{key} has the wrong size after uploading");
+
+                            using var update = new NpgsqlCommand("UPDATE ta_replays SET data = NULL, storage_key = @storage_key WHERE guid = @guid", connection);
+                            update.Parameters.AddWithValue("storage_key", record.StorageKey);
+                            update.Parameters.AddWithValue("guid", Guid.Parse(replay.Guid));
+                            await update.ExecuteNonQueryAsync();
+                        }
+                        return rows.Count;
+                    });
+
+                    if (batch <= 0) break;
+                    moved += batch;
+                }
+
+                if (moved > 0) Logger.Info($"Moved {moved} replays from the database to {_files.S3.Description}");
+            }
+            catch (Exception e)
+            {
+                Logger.Error($"Moving replays to S3 failed, it will be tried again on the next start: {e.Message}");
+            }
+            finally
+            {
+                _objectMigrationLock.Release();
+            }
         }
 
         private static ReplayRecording ReadReplay(NpgsqlDataReader reader)

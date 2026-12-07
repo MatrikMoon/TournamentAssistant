@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using TournamentAssistantServer.FileStorage;
 using TournamentAssistantServer.PacketService.Attributes;
 
 namespace TournamentAssistantServer.PacketHandlers
@@ -15,26 +16,27 @@ namespace TournamentAssistantServer.PacketHandlers
         public const int ImageMinimumBytes = 512;
         public const int ImageMaximumBytes = 10_000_000;
 
-        private readonly string _basePath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "files/FileServerContent"));
+        public FileService FileService { get; set; }
 
+        // Images live in the S3 bucket (or files/FileServerContent without one) and are found through the file database
         [HttpGet("{filename}")]
         [AllowUnauthorized]
-        public IActionResult Download(string filename)
+        public async Task<IActionResult> Download(string filename)
         {
-            var fullPath = Path.GetFullPath(Path.Combine(_basePath, filename));
-
-            // ⛔ Check that it's still inside the intended directory
-            if (!fullPath.StartsWith(_basePath, StringComparison.Ordinal))
+            // Every image is named with the guid it was uploaded as
+            if (!Guid.TryParse(filename, out _))
                 return BadRequest("Invalid filename.");
 
-            if (!System.IO.File.Exists(fullPath))
+            var stored = await FileService.Open(filename, FileKinds.Image);
+            if (stored == null)
                 return NotFound();
 
             // TODO!!: Shouldn't this be handled by the cors middleware? But it seems like it's not...
             Response.Headers["Access-Control-Allow-Origin"] = "*";
+            Response.Headers["Cache-Control"] = "public, max-age=86400";
 
-            var contentType = "application/octet-stream";
-            return PhysicalFile(fullPath, contentType, enableRangeProcessing: true);
+            if (stored.Value.Record.Size > 0) Response.ContentLength = stored.Value.Record.Size;
+            return File(stored.Value.Contents, stored.Value.Record.ContentType);
         }
 
         /**
@@ -53,20 +55,25 @@ namespace TournamentAssistantServer.PacketHandlers
                 return BadRequest("No file uploaded, or invalid file. Image must be less than 10MB.");
             }
 
-            // Strip dangerous path parts
-            // var sanitizedFileName = Path.GetFileName(file.FileName); // removes any path info
+            // The name the image is stored and downloaded as, nothing from the uploaded file name is used
             var sanitizedFileName = Guid.NewGuid().ToString();
 
-            Directory.CreateDirectory(_basePath);
-
-            var fullPath = Path.GetFullPath(Path.Combine(_basePath, sanitizedFileName));
-            if (!fullPath.StartsWith(_basePath, StringComparison.Ordinal))
+            byte[] data;
+            using (var memory = new MemoryStream())
             {
-                return BadRequest("Invalid filename.");
+                await file.CopyToAsync(memory);
+                data = memory.ToArray();
             }
 
-            using var stream = new FileStream(fullPath, FileMode.Create);
-            await file.CopyToAsync(stream);
+            try
+            {
+                await FileService.Save(FileKinds.Image, sanitizedFileName, FileService.ImageKey(sanitizedFileName), Path.GetFileName(file.FileName), FileService.ImageContentType(data), data, "");
+            }
+            catch (Exception e)
+            {
+                TournamentAssistantShared.Logger.Error($"Could not store uploaded image: {e.Message}");
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, "The image could not be stored, try again later.");
+            }
 
             // Response.Headers["Access-Control-Allow-Origin"] = "*";
 
