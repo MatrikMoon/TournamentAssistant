@@ -156,11 +156,11 @@ namespace TournamentAssistantServer
                 replayDownloadBaseUrl = $"https://{addressValue}:8678";
             }
 
-            S3Endpoint = ReadSetting("s3Endpoint", "TA_S3_ENDPOINT", DefaultS3Endpoint).TrimEnd('/');
-            S3Bucket = ReadSetting("s3Bucket", "TA_S3_BUCKET", DefaultS3Bucket);
-            S3Region = ReadSetting("s3Region", "TA_S3_REGION", DefaultS3Region);
-            S3AccessKey = ReadSecret("s3AccessKey", "TA_S3_ACCESS_KEY");
-            S3SecretKey = ReadSecret("s3SecretKey", "TA_S3_SECRET_KEY");
+            S3Endpoint = ReadSetting("s3Endpoint", DefaultS3Endpoint).TrimEnd('/');
+            S3Bucket = ReadSetting("s3Bucket", DefaultS3Bucket);
+            S3Region = ReadSetting("s3Region", DefaultS3Region);
+            S3AccessKey = ReadSecret("s3AccessKey");
+            S3SecretKey = ReadSecret("s3SecretKey");
 
             ReplayDatabaseUrl = replayDatabaseUrl;
             ReplayDownloadBaseUrl = replayDownloadBaseUrl.TrimEnd('/');
@@ -175,12 +175,10 @@ namespace TournamentAssistantServer
             BotToken = botTokenValue;
             ServerName = nameValue;
         }
-            // An environment variable wins over serverConfig.json, so containers can be configured without editing the file
-        private string ReadSetting(string name, string environmentVariable, string defaultValue)
-        {
-            var fromEnvironment = Environment.GetEnvironmentVariable(environmentVariable);
-            if (!string.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment.Trim();
 
+        // A missing setting is written to serverConfig.json with its default, so it shows up there for editing
+        private string ReadSetting(string name, string defaultValue)
+        {
             var value = Config.GetString(name);
             if (string.IsNullOrWhiteSpace(value))
             {
@@ -191,11 +189,8 @@ namespace TournamentAssistantServer
         }
 
         // Secrets have no default, an empty or placeholder value means the setting isn't used
-        private string ReadSecret(string name, string environmentVariable)
+        private string ReadSecret(string name)
         {
-            var fromEnvironment = Environment.GetEnvironmentVariable(environmentVariable);
-            if (!string.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment.Trim();
-
             var placeholder = $"[{name}]";
             var value = Config.GetString(name);
             if (string.IsNullOrWhiteSpace(value))

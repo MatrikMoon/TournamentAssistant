@@ -273,7 +273,7 @@ Tournaments with replay recording on keep their players' replays in Postgres. Ad
 
 ### File storage (S3)
 
-Uploaded images, shared custom sabers and replays are kept in an S3 compatible bucket (the default is the self hosted SeaweedFS at `https://api.s3.beatkhana.com`, bucket `tournamentassistant`). Add the keys to `serverConfig.json`, or set them in `.env` as `TA_S3_ENDPOINT`, `TA_S3_BUCKET`, `TA_S3_REGION`, `TA_S3_ACCESS_KEY` and `TA_S3_SECRET_KEY`, which take precedence:
+Uploaded images, shared custom sabers and replays are kept in an S3 compatible bucket (the default is the self hosted SeaweedFS at `https://api.s3.beatkhana.com`, bucket `tournamentassistant`). The settings live in `deployment/files/serverConfig.json`. The server adds them with their defaults on first start; fill in the keys and restart:
 
 ```json
 {
