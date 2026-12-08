@@ -72,7 +72,7 @@ namespace TA {
         void submitReplay(std::string tournamentId, std::string matchId, std::string fileName, std::vector<uint8_t> data);
         // Uploads a custom saber in chunks on the calling thread, which must not be the main thread. Stops early when the server
         // already has it. True once the server has the saber
-        bool submitSaber(std::string const& saberGuid, std::string const& fileName, std::vector<uint8_t> const& data, std::string& message);
+        bool submitSaber(std::string const& saberGuid, std::string const& fileName, std::vector<uint8_t> const& data, std::string& message, std::string& downloadUrl);
         void sendSongFinished(GameplayParameters const& parameters, SongCompletionType type, int32_t score, int32_t misses, int32_t badCuts, int32_t goodCuts, float endTime, int32_t maxScore, double accuracy);
 
     private:

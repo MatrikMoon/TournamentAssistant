@@ -1315,6 +1315,7 @@ namespace TA::Proto {
                                 if (subField == 1 && subWire == kWireLength) submit.readString(response.message);
                                 else if (subField == 2 && subWire == kWireLength) submit.readString(response.saberGuid);
                                 else if (subField == 3 && subWire == kWireVarint && submit.readVarint(value)) response.saberComplete = value != 0;
+                                else if (subField == 4 && subWire == kWireLength) submit.readString(response.saberDownloadUrl);
                                 else submit.skip(subWire);
                             }
                         } else reader.skip(wire);

@@ -82,8 +82,8 @@ namespace TA::ReplayRecording {
         std::string matchId;
         std::string platformId;
         int64_t recordedAtUnixMs = 0;
-        // The guid of the player's shared saber, ready once its upload is done. Empty when sabers aren't shared
-        std::shared_future<std::string> sharedSaber;
+        // The player's shared saber, ready once its upload is done. Empty guid when sabers aren't shared
+        std::shared_future<SaberSharing::SaberReference> sharedSaber;
 
         int64_t lastFrameTimeUs = 0;
         bool hasFrame = false;
@@ -359,7 +359,7 @@ namespace TA::ReplayRecording {
 
         headerWithoutMap = createHeader(parameters, user);
         // The saber in use right now. Usually it was uploaded in the menu already and this only picks up its guid
-        sharedSaber = SaberSharing::guidForReplay();
+        sharedSaber = SaberSharing::referenceForReplay();
         active = true;
         PaperLogger.info("TA replay recording started levelId='{}' folder='{}'", map.levelId, map.folder);
     }
@@ -493,12 +493,15 @@ namespace TA::ReplayRecording {
         std::thread([recorder = std::move(recorder), header = headerWithoutMap, footer, map = map, fileName, tournamentId = tournamentId, matchId = matchId, sharedSaber = sharedSaber]() mutable {
             auto mapFiles = Tarf::buildMapFiles(map.folder, map.characteristic, map.difficulty);
 
-            // Only a saber the server has is named. A large saber may still be uploading, give it a little longer
+            // Only a saber the server has is named. A large saber may still be uploading, give it a little longer.
+            // The guid is the raw reference every decoder reads; the url/endpoint are added only when known.
             if (sharedSaber.valid() && sharedSaber.wait_for(std::chrono::seconds(90)) == std::future_status::ready) {
-                auto guid = sharedSaber.get();
-                if (!guid.empty()) {
-                    header.message(14, Tarf::Message().string(1, SaberSharing::kReplayCustomField).string(2, guid));
-                    PaperLogger.info("Replay names shared saber {}", guid);
+                auto reference = sharedSaber.get();
+                if (reference.hasGuid()) {
+                    header.message(14, Tarf::Message().string(1, SaberSharing::kReplayCustomField).string(2, reference.guid));
+                    if (!reference.url.empty()) header.message(14, Tarf::Message().string(1, SaberSharing::kReplayUrlField).string(2, reference.url));
+                    if (!reference.endpoint.empty()) header.message(14, Tarf::Message().string(1, SaberSharing::kReplayEndpointField).string(2, reference.endpoint));
+                    PaperLogger.info("Replay names shared saber {} (url '{}')", reference.guid, reference.url);
                 }
             }
 

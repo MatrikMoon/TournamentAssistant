@@ -5,6 +5,7 @@
 
 #include "beatsaber-hook/shared/rapidjson/include/rapidjson/document.h"
 #include "beatsaber-hook/shared/rapidjson/include/rapidjson/prettywriter.h"
+#include "beatsaber-hook/shared/rapidjson/include/rapidjson/writer.h"
 #include "beatsaber-hook/shared/rapidjson/include/rapidjson/stringbuffer.h"
 #include "scotland2/shared/loader.hpp"
 
@@ -120,40 +121,67 @@ namespace TA::SaberSharing {
         // The upload of one particular file. Replaced when the selected saber or the file changes
         struct Preparation {
             std::string key;
-            std::shared_future<std::string> result;
+            std::shared_future<SaberReference> result;
         };
 
         std::mutex preparationMutex;
         std::optional<Preparation> preparation;
 
-        std::shared_future<std::string> ready(std::string value) {
-            std::promise<std::string> promise;
+        std::shared_future<SaberReference> ready(SaberReference value) {
+            std::promise<SaberReference> promise;
             promise.set_value(std::move(value));
             return promise.get_future().share();
         }
 
         // Runs on its own thread
-        std::string hashAndUpload(SaberFile saber) {
+        SaberReference hashAndUpload(SaberFile saber) {
             std::ifstream input(saber.path, std::ios::binary);
             if (!input) {
                 PaperLogger.warn("Could not open saber '{}'", saber.path);
-                return "";
+                return {};
             }
             std::vector<uint8_t> data((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
             if (data.empty() || data.size() > kMaxSaberSize) {
                 PaperLogger.warn("Not sharing saber '{}', it is {} bytes", saber.fileName, data.size());
-                return "";
+                return {};
             }
 
             auto guid = guidFromSha256(sha256(data.data(), data.size()));
             std::string message;
-            if (!Client::instance().submitSaber(guid, saber.fileName, data, message)) {
+            std::string downloadUrl;
+            if (!Client::instance().submitSaber(guid, saber.fileName, data, message, downloadUrl)) {
                 PaperLogger.warn("Could not share saber '{}' ({}): {}", saber.fileName, guid, message);
-                return "";
+                return {};
             }
-            PaperLogger.info("Shared saber '{}' as {}: {}", saber.fileName, guid, message);
-            return guid;
+            PaperLogger.info("Shared saber '{}' as {} (url '{}'): {}", saber.fileName, guid, downloadUrl, message);
+            return SaberReference{
+                .guid = guid,
+                .fileName = saber.fileName,
+                .url = downloadUrl,
+                .endpoint = endpointFromUrl(downloadUrl),
+            };
         }
+    }
+
+    std::string SaberReference::toJson() const {
+        rapidjson::Document document;
+        document.SetObject();
+        auto& allocator = document.GetAllocator();
+        if (!guid.empty()) document.AddMember("guid", rapidjson::Value(guid.c_str(), allocator), allocator);
+        if (!fileName.empty()) document.AddMember("fileName", rapidjson::Value(fileName.c_str(), allocator), allocator);
+        if (!url.empty()) document.AddMember("url", rapidjson::Value(url.c_str(), allocator), allocator);
+        if (!endpoint.empty()) document.AddMember("endpoint", rapidjson::Value(endpoint.c_str(), allocator), allocator);
+
+        rapidjson::StringBuffer buffer;
+        rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+        document.Accept(writer);
+        return std::string(buffer.GetString(), buffer.GetSize());
+    }
+
+    std::string endpointFromUrl(std::string const& url) {
+        if (url.empty()) return "";
+        auto slash = url.find_last_of('/');
+        return slash == std::string::npos ? url : url.substr(0, slash + 1);
     }
 
     bool consentNeeded() {
@@ -237,11 +265,11 @@ namespace TA::SaberSharing {
         return SaberFile{.path = path, .fileName = fileName};
     }
 
-    std::shared_future<std::string> guidForReplay() {
-        if (!enabled()) return ready("");
+    std::shared_future<SaberReference> referenceForReplay() {
+        if (!enabled()) return ready({});
 
         auto saber = currentSaber();
-        if (!saber) return ready("");
+        if (!saber) return ready({});
 
         // The same file keeps its upload, a changed one (another selection, or the file replaced) starts again
         std::error_code error;
@@ -252,27 +280,37 @@ namespace TA::SaberSharing {
         std::lock_guard lock(preparationMutex);
         if (preparation && preparation->key == key) {
             auto& result = preparation->result;
-            bool failed = result.wait_for(std::chrono::seconds(0)) == std::future_status::ready && result.get().empty();
+            bool failed = result.wait_for(std::chrono::seconds(0)) == std::future_status::ready && !result.get().hasGuid();
             if (!failed) return result;
         }
 
-        auto promise = std::make_shared<std::promise<std::string>>();
+        auto promise = std::make_shared<std::promise<SaberReference>>();
         preparation = Preparation{.key = key, .result = promise->get_future().share()};
         PaperLogger.info("Preparing saber '{}' for sharing", saber->fileName);
         std::thread([promise, saber = *saber] {
-            std::string guid;
+            SaberReference reference;
             try {
-                guid = hashAndUpload(saber);
+                reference = hashAndUpload(saber);
             } catch (std::exception const& e) {
                 PaperLogger.error("Sharing saber '{}' failed: {}", saber.fileName, e.what());
             }
-            promise->set_value(guid);
+            promise->set_value(reference);
         }).detach();
         return preparation->result;
     }
 
+    std::optional<SaberReference> completedReference() {
+        std::lock_guard lock(preparationMutex);
+        if (!preparation) return std::nullopt;
+        auto& result = preparation->result;
+        if (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+        auto reference = result.get();
+        if (!reference.hasGuid()) return std::nullopt;
+        return reference;
+    }
+
     void prepare() {
         if (!Client::instance().connected()) return;
-        guidForReplay();
+        referenceForReplay();
     }
 }

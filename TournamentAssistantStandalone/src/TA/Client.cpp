@@ -941,7 +941,7 @@ namespace TA {
         }).detach();
     }
 
-    bool Client::submitSaber(std::string const& saberGuid, std::string const& fileName, std::vector<uint8_t> const& data, std::string& message) {
+    bool Client::submitSaber(std::string const& saberGuid, std::string const& fileName, std::vector<uint8_t> const& data, std::string& message, std::string& downloadUrl) {
         if (!connected_) {
             message = "not connected";
             return false;
@@ -970,6 +970,7 @@ namespace TA {
             }
             auto response = future.get();
             message = response.message;
+            if (!response.saberDownloadUrl.empty()) downloadUrl = response.saberDownloadUrl;
             if (!isSuccess(response)) return false;
             if (response.saberComplete) return true;
         }

@@ -369,6 +369,8 @@ namespace TA {
         // SubmitSaber: complete once the server has the saber, either from this upload or from an earlier one
         std::string saberGuid;
         bool saberComplete = false;
+        // Where the stored saber can be downloaded, e.g. https://host/api/sabers/{guid}
+        std::string saberDownloadUrl;
     };
 
     struct Event {
