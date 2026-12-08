@@ -22,9 +22,11 @@ namespace TournamentAssistantShared
         public const string SERVER_VERSION = "1.6.0";
         public const int SERVER_VERSION_CODE = 1600;
         public const string MASTER_SERVER = "server.tournamentassistant.net";
-        public const int MASTER_PORT = 8675;
-        public const int MASTER_WEBSOCKET_PORT = 8676; // What game clients connect to, MASTER_PORT is the raw TLS port older clients use
-        public const int MASTER_API_PORT = 8678;
+        // Everything is on one public port now (the reverse proxy terminates TLS): the websocket (wss://host/),
+        // the REST API (/api), /live, /swagger and oauth all share it. build-deployment.ps1 stamps the real port.
+        public const int MASTER_PORT = 443;
+        public const int MASTER_WEBSOCKET_PORT = 443;
+        public const int MASTER_API_PORT = 443;
         public const int MIN_START_COUNTDOWN_MS = 500; // Shortest countdown a coordinator can start a song with, 0 still means no countdown
         public const string Changelog =
             "0.0.1: Begin assembling UI for coordinator panels\n"

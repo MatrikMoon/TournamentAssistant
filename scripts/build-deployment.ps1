@@ -7,9 +7,9 @@ param(
     [string]$CertificateImportPath,
     [ValidateSet("Prompt", "DirectTls", "ReverseProxy")]
     [string]$DeploymentMode = "Prompt",
-    [int]$RawPort = 8675,
-    [int]$WebsocketPort = 8676,
-    [int]$ApiPort = 8678,
+    # The single port the server listens on inside the container. Everything (websocket, /api, /live, /swagger,
+    # /bks, oauth) is served on it. The public port clients reach is taken from the server URL (usually 443).
+    [int]$Port = 8675,
     [switch]$NoRestore,
     [switch]$NoDockerBuild,
     [switch]$NativeServerPublish,
@@ -86,10 +86,6 @@ function Set-JsonVersion([string]$RelativePath, [string[]]$PropertyPath, [string
     }
     $target.($PropertyPath[-1]) = $Value
     $json | ConvertTo-Json -Depth 100 | Set-Content $path -Encoding utf8
-}
-
-function Set-ObjectProperty($Object, [string]$Name, $Value) {
-    $Object | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force
 }
 
 function Test-Pfx([string]$Path, [string]$Password) {
@@ -179,31 +175,25 @@ function Configure-Certificates([string]$Mode, [string]$ImportPath, [string]$Hos
     Test-Pfx (Join-Path $deploymentFiles "mock.pfx") "password"
 }
 
-function Write-ServerConfig([string]$HostName, [string]$Mode, [int]$PublicWebsocketPort) {
-    New-Item -ItemType Directory -Force -Path $deploymentFiles | Out-Null
-    $path = Join-Path $deploymentFiles "serverConfig.json"
-    if (Test-Path $path) { $config = Get-Content $path -Raw | ConvertFrom-Json }
-    else { $config = [pscustomobject]@{} }
-    $direct = $Mode -eq "DirectTls"
-    # These are the fixed ports inside the container. Public host ports are
-    # configured independently in .env and stamped into the clients below.
-    Set-ObjectProperty $config "port" "8675"
-    Set-ObjectProperty $config "serverName" "TournamentAssistant Server"
-    Set-ObjectProperty $config "serverAddress" $HostName
-    Set-ObjectProperty $config "overlayPort" "8676"
-    Set-ObjectProperty $config "websocketUseSsl" $(if ($direct) { "True" } else { "False" })
-    Set-ObjectProperty $config "apiUseSsl" $(if ($direct) { "True" } else { "False" })
-    Set-ObjectProperty $config "oauthPort" "0"
-    if (-not $config.PSObject.Properties["discordClientId"]) { Set-ObjectProperty $config "discordClientId" "[discordClientId]" }
-    if (-not $config.PSObject.Properties["discordClientSecret"]) { Set-ObjectProperty $config "discordClientSecret" "[discordClientSecret]" }
-    if (-not $config.PSObject.Properties["botToken"]) { Set-ObjectProperty $config "botToken" "[botToken]" }
-    Set-ObjectProperty $config "servers" @([pscustomobject]@{
-        address = $HostName
-        port = "$RawPort"
-        websocketPort = "$PublicWebsocketPort"
-        name = "TournamentAssistant Server"
-    })
-    $config | ConvertTo-Json -Depth 20 | Set-Content $path -Encoding utf8
+# Updates (or adds) the given keys in .env without touching any other line, so secrets already in a
+# deployment's .env (keys, tokens, database URLs) are preserved. There is no serverConfig.json anymore.
+function Merge-Env([string]$Path, [hashtable]$Values) {
+    $lines = if (Test-Path $Path) { [IO.File]::ReadAllLines($Path) } else { @() }
+    $result = [System.Collections.Generic.List[string]]::new()
+    $seen = @{}
+    foreach ($line in $lines) {
+        $match = [regex]::Match($line, '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=')
+        if ($match.Success -and $Values.ContainsKey($match.Groups[1].Value)) {
+            $key = $match.Groups[1].Value
+            $result.Add("$key=$($Values[$key])")
+            $seen[$key] = $true
+        }
+        else { $result.Add($line) }
+    }
+    foreach ($key in $Values.Keys) {
+        if (-not $seen.ContainsKey($key)) { $result.Add("$key=$($Values[$key])") }
+    }
+    [IO.File]::WriteAllText($Path, ($result -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
 }
 
 function Stamp-Sources([string]$HostName, [string]$ReleaseVersion, [int]$VersionCode, [int]$PublicWebsocketPort, [int]$PublicApiPort) {
@@ -215,7 +205,9 @@ function Stamp-Sources([string]$HostName, [string]$ReleaseVersion, [int]$Version
     Set-Regex "TournamentAssistantShared/Constants.cs" 'SERVER_VERSION = "[^"]+"' "SERVER_VERSION = `"$ReleaseVersion`""
     Set-Regex "TournamentAssistantShared/Constants.cs" 'SERVER_VERSION_CODE = \d+' "SERVER_VERSION_CODE = $VersionCode"
     Set-Regex "TournamentAssistantShared/Constants.cs" 'MASTER_SERVER = "[^"]+"' "MASTER_SERVER = `"$HostName`""
-    Set-Regex "TournamentAssistantShared/Constants.cs" 'MASTER_PORT = \d+' "MASTER_PORT = $RawPort"
+    # One public port for everything
+    Set-Regex "TournamentAssistantShared/Constants.cs" 'MASTER_PORT = \d+' "MASTER_PORT = $PublicWebsocketPort"
+    Set-Regex "TournamentAssistantShared/Constants.cs" 'MASTER_WEBSOCKET_PORT = \d+' "MASTER_WEBSOCKET_PORT = $PublicWebsocketPort"
     Set-Regex "TournamentAssistantShared/Constants.cs" 'MASTER_API_PORT = \d+' "MASTER_API_PORT = $PublicApiPort"
 
     Set-Regex "TournamentAssistantServer/TournamentAssistantServer.csproj" '<Version>[^<]+</Version>' "<Version>$ReleaseVersion</Version>"
@@ -224,7 +216,7 @@ function Stamp-Sources([string]$HostName, [string]$ReleaseVersion, [int]$Version
     Set-Regex "TournamentAssistant/manifest.json" '"version"\s*:\s*"[^"]+"' "`"version`": `"$ReleaseVersion`""
 
     Set-Regex "TournamentAssistantStandalone/include/TA/Constants.hpp" 'kServerHost = "[^"]+"' "kServerHost = `"$HostName`""
-    Set-Regex "TournamentAssistantStandalone/include/TA/Constants.hpp" 'kServerPort = \d+' "kServerPort = $RawPort"
+    Set-Regex "TournamentAssistantStandalone/include/TA/Constants.hpp" 'kServerWebsocketPort = \d+' "kServerWebsocketPort = $PublicWebsocketPort"
     Set-Regex "TournamentAssistantStandalone/include/TA/Constants.hpp" 'kMasterApiPort = \d+' "kMasterApiPort = $PublicApiPort"
     Set-Regex "TournamentAssistantStandalone/include/TA/Constants.hpp" 'kClientVersion = \d+' "kClientVersion = $VersionCode"
     Set-JsonVersion "TournamentAssistantStandalone/qpm.json" @("info", "version") $ReleaseVersion
@@ -257,17 +249,14 @@ if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw "Version must be major.m
 $versionCode = [int]$Matches[1] * 1000 + [int]$Matches[2] * 100 + [int]$Matches[3] * 10
 
 if ($DeploymentMode -eq "Prompt") {
-    $choice = Read-Choice "Deployment mode: direct or proxy" @("direct", "proxy") "direct"
+    $choice = Read-Choice "Deployment mode: direct or proxy" @("direct", "proxy") "proxy"
     $DeploymentMode = if ($choice -eq "direct") { "DirectTls" } else { "ReverseProxy" }
 }
-if ($DeploymentMode -eq "ReverseProxy") {
-    $publicPort = if ($serverUri.IsDefaultPort) { 443 } else { $serverUri.Port }
-    $publicWebsocketPort = $publicPort
-    $publicApiPort = $publicPort
-} else {
-    $publicWebsocketPort = $WebsocketPort
-    $publicApiPort = $ApiPort
-}
+# Single port: clients reach the server on the URL's port (443 by default), whether TLS is terminated at the
+# proxy (ReverseProxy) or in-process (DirectTls). The internal container port is $Port.
+$publicPort = if ($serverUri.IsDefaultPort) { 443 } else { $serverUri.Port }
+$publicWebsocketPort = $publicPort
+$publicApiPort = $publicPort
 
 Require-Command "git"
 Require-Command "pwsh"
@@ -281,21 +270,22 @@ if (-not $SkipPcvr) { Require-Command "dotnet" }
 
 Stamp-Sources $serverUri.Host $Version $versionCode $publicWebsocketPort $publicApiPort
 if (-not $SkipCertificates) { Configure-Certificates $CertificateMode $CertificateImportPath $serverUri.Host }
-Write-ServerConfig $serverUri.Host $DeploymentMode $publicWebsocketPort
 
+# Update the deployment-specific keys in .env, preserving any secrets already there (keys, tokens, S3, database).
+# Copy .env.example to .env first for a fresh deployment.
 $envPath = Join-Path $repoRoot ".env"
-$webBind = if ($DeploymentMode -eq "DirectTls") { "0.0.0.0" } else { "127.0.0.1" }
-@"
-TA_VERSION=$Version
-TA_RAW_BIND=0.0.0.0
-TA_RAW_PORT=$RawPort
-TA_WEBSOCKET_BIND=$webBind
-TA_WEBSOCKET_PORT=$WebsocketPort
-TA_API_BIND=$webBind
-TA_API_PORT=$ApiPort
-TA_OAUTH_BIND=127.0.0.1
-TA_OAUTH_PORT=8677
-"@ | Set-Content $envPath -Encoding utf8
+$useTls = if ($DeploymentMode -eq "DirectTls") { "true" } else { "false" }
+$bind = if ($DeploymentMode -eq "DirectTls") { "0.0.0.0" } else { "127.0.0.1" }
+$publicBaseUrl = "$($serverUri.Scheme)://$($serverUri.Host)" + $(if ($serverUri.IsDefaultPort) { "" } else { ":$($serverUri.Port)" })
+Merge-Env $envPath @{
+    TA_VERSION        = $Version
+    TA_PORT           = "$Port"
+    TA_BIND           = $bind
+    TA_SERVER_ADDRESS = $serverUri.Host
+    TA_PUBLIC_PORT    = "$publicPort"
+    TA_PUBLIC_BASE_URL = $publicBaseUrl
+    TA_USE_TLS        = $useTls
+}
 
 $artifactDir = Join-Path $artifactsRoot $Version
 if (Test-Path $artifactDir) { Remove-Item $artifactDir -Recurse -Force }
