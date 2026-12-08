@@ -1,34 +1,80 @@
 # TournamentAssistant deployment and release build
 
-The release builder produces the server container, TypeScript client, TournamentAssistantUI web/desktop packages, Quest QMOD, and the complete PCVR compatibility matrix. The same script can prepare either a direct-TLS deployment or a reverse-proxy deployment.
+The release builder produces the server container, TypeScript client, TournamentAssistantUI web/desktop packages, Quest QMOD, and the complete PCVR compatibility matrix.
 
-| Host port | Container protocol | Purpose                                                     |
-| --------: | ------------------ | ----------------------------------------------------------- |
-|      8675 | Raw TLS/TCP        | Game clients and replay publishers                          |
-|      8676 | WS or WSS          | TA clients and `/live/u/{platformId}` viewers               |
-|      8677 | Plain HTTP         | Optional legacy Discord OAuth callback; disabled by default |
-|      8678 | HTTP or HTTPS      | REST API, Swagger, and file server                          |
+## One port for everything
 
-Port 8675 is not HTTP and must never be sent through an HTTP reverse proxy. Forward it directly or use layer-4 TCP passthrough.
+The server serves **everything on a single port** (`TA_PORT`, default `8675` inside the container) over plain **http/ws**:
 
-All platforms need Git, PowerShell 7 (`pwsh`), OpenSSL, Docker with Compose v2, Node.js/npm, `protoc`, Rust/Cargo for TournamentAssistantUI, QPM-RS and the Android NDK/toolchain for Quest, plus the .NET SDK and Beat Saber reference assemblies for PCVR. PCVR compilation should normally run on the Windows machine containing the supported Beat Saber installations.
+| Path                   | Purpose                                                        |
+| ---------------------- | -------------------------------------------------------------- |
+| `/`                    | Game clients, website and replay publishers (binary WebSocket) |
+| `/live/u/{platformId}` | Live replay stream viewers (WebSocket)                         |
+| `/live/stats`          | Live stats viewers (WebSocket)                                 |
+| `/api/...`             | REST API and file server (images, sabers, replays)            |
+| `/swagger`             | API explorer                                                   |
+| `/bks`                 | BeatKhana REST routes                                          |
+| `/oauth`               | Discord OAuth callback                                         |
+
+A reverse proxy terminates TLS and upgrades `http`→`https` / `ws`→`wss`. In front of the proxy the public port is normally `443`. There is no raw-TLS TCP port and no separate websocket/API/OAuth ports anymore — one port, one process, one `compose.yml`.
+
+Alternatively the server can terminate TLS itself (`TA_USE_TLS=true` with a PFX), but reverse-proxy mode is recommended.
+
+## Configuration lives in `.env`
+
+All configuration comes from environment variables, loaded from `.env` next to `compose.yml`. Copy [`.env.example`](.env.example) to `.env` and fill it in; the build script also writes the deployment-specific keys for you (preserving any secrets already present). There is no `serverConfig.json` to edit — a legacy one is still read if present, but env always wins.
+
+The important keys:
+
+```ini
+TA_PORT=8675                 # the one port inside the container
+TA_BIND=127.0.0.1            # 127.0.0.1 behind a proxy, 0.0.0.0 to expose directly
+TA_SERVER_ADDRESS=server.ta.example.com   # hostname clients reach through the proxy
+TA_PUBLIC_PORT=443           # port advertised to clients / written into tournament records
+TA_PUBLIC_BASE_URL=https://server.ta.example.com   # used for file links and the OAuth redirect
+TA_USE_TLS=false             # true only when terminating TLS in-process
+
+TA_JWT_PRIVATE_KEY=          # RSA private key the server signs its tokens with (never expires)
+TA_BEATKHANA_PUBLIC_KEY=     # BeatKhana's public key, used to verify sign-in tokens (not secret)
+
+# Optional
+TA_DISCORD_CLIENT_ID=
+TA_DISCORD_CLIENT_SECRET=
+TA_BOT_TOKEN=
+TA_REPLAY_DATABASE_URL=postgres://user:password@host:5432/database?sslmode=require
+TA_S3_ENDPOINT=https://api.s3.beatkhana.com
+TA_S3_BUCKET=tournamentassistant
+TA_S3_REGION=us-east-1
+TA_S3_ACCESS_KEY=
+TA_S3_SECRET_KEY=
+```
+
+### Keys do not expire
+
+The server signs the tokens it issues (websocket, REST and bot tokens) with a **non-expiring RSA key**, validated as an `RsaSecurityKey` rather than an X509 certificate — so there are no certificate expiry dates in the auth path and tokens never stop validating because a cert aged out.
+
+- `TA_JWT_PRIVATE_KEY` — the signing key, as a PKCS#8 PEM (single line, `\n` between PEM lines). Leave it unset and the server generates and persists `files/jwt-private.pem` on first start. Generate one explicitly with:
+  ```bash
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out jwt-private.pem
+  ```
+- `TA_BEATKHANA_PUBLIC_KEY` — BeatKhana's SPKI public-key PEM, used to verify BeatKhana sign-in tokens (Quest standalone). Public, not a secret. Falls back to `files/beatkhana-public.pem`.
+- `TA_PLUGIN_PUBLIC_KEY` / `TA_MOCK_PUBLIC_KEY` — optional; only to verify legacy player and mock-client tokens. When unset the server falls back to the public half of `files/player.pfx` / `files/mock.pfx` if present.
+
+TLS certificates are only needed when `TA_USE_TLS=true` (direct mode); behind a proxy the proxy holds the certificate.
+
+## Build prerequisites
+
+All platforms need Git, PowerShell 7 (`pwsh`), OpenSSL, Docker with Compose v2, Node.js/npm, `protoc`, Rust/Cargo for TournamentAssistantUI, QPM-RS and the Android NDK/toolchain for Quest, plus the .NET SDK and Beat Saber reference assemblies for PCVR. PCVR and Quest compilation normally run on the Windows machine with the supported Beat Saber installs / the Quest toolchain.
 
 Ubuntu/Debian host tools:
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y git openssl protobuf-compiler ca-certificates curl
-
-docker --version
-docker compose version
-pwsh --version
-node --version
-npm --version
-protoc --version
-qpm --version
+docker --version && docker compose version && pwsh --version && node --version && protoc --version
 ```
 
-Initialize a new clone with submodules. Do this before creating local submodule branches:
+Initialize a new clone with submodules (`TournamentAssistantClient`, `TournamentAssistantProtos`):
 
 ```bash
 git clone --recurse-submodules https://github.com/MatrikMoon/TournamentAssistant
@@ -36,78 +82,33 @@ cd TournamentAssistant
 git submodule update --init --recursive
 ```
 
+## Release build
+
 From the repository root:
 
 ```bash
 pwsh ./scripts/build-deployment.ps1
 ```
 
-The script asks for:
-
-1. the public TA server URL, such as `https://server.tournamentassistant.net`;
-2. the release version, such as `1.5.0`;
-3. direct TLS or reverse-proxy deployment;
-4. whether to generate, import, or retain certificates.
+The script asks for the public TA server URL (e.g. `https://server.ta.example.com`), the release version, the deployment mode (proxy or direct TLS), and whether to generate/import/keep certificates (only relevant for direct TLS).
 
 It then:
 
-- stamps the server address and version into Shared, Server, PCVR metadata, Quest, protobuf tooling, and the TypeScript client;
-- generates the TypeScript protobuf files;
-- builds `TournamentAssistantClient`;
+- stamps the server address, **single public port** and version into Shared (`Constants.cs`), the Server, PCVR metadata, Quest (`Constants.hpp`), protobuf tooling, and the TypeScript client;
+- generates the TypeScript protobuf files and builds `TournamentAssistantClient`;
 - builds TournamentAssistantUI as static web output and native Tauri bundles;
 - builds and packages the standalone `.qmod`;
-- builds all six supported PCVR targets without switching branches;
-- writes persistent deployment configuration;
+- builds all supported PCVR targets without switching branches;
+- updates `.env` with the deployment keys (`TA_PORT`, `TA_BIND`, `TA_SERVER_ADDRESS`, `TA_PUBLIC_PORT`, `TA_PUBLIC_BASE_URL`, `TA_USE_TLS`), **preserving existing secrets**;
 - builds the server Docker image using [compose.yml](compose.yml).
 
-Artifacts are written under:
-
-```text
-Artifacts/<version>/TournamentAssistantClient/
-Artifacts/<version>/TournamentAssistantUI/Web/
-Artifacts/<version>/TournamentAssistantUI/Desktop/
-Artifacts/<version>/TournamentAssistant-Standalone-<version>.qmod
-Artifacts/<version>/PCVR/
-```
-
-Shared client generation and UI build steps run once. Deployment calls `build-all-versions.ps1` to build PCVR separately from the version branches in isolated staging directories.
-
-### Fully non-interactive examples
-
-Import production certificates and terminate TLS inside TA:
-
-```bash
-pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://server.tournamentassistant.net \
-  -Version 1.5.0 \
-  -DeploymentMode DirectTls \
-  -CertificateMode Import \
-  -CertificateImportPath /secure/ta-certificates
-```
-
-Generate local development certificates:
-
-```bash
-pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://localhost \
-  -Version 1.5.0 \
-  -DeploymentMode DirectTls \
-  -CertificateMode Generate
-```
-
-Use a reverse proxy and retain existing `deployment/files` certificates:
-
-```bash
-pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://server.tournamentassistant.net \
-  -Version 1.5.0 \
-  -DeploymentMode ReverseProxy \
-  -CertificateMode Keep
-```
+Artifacts land under `Artifacts/<version>/` (`TournamentAssistantClient/`, `TournamentAssistantUI/Web/`, `TournamentAssistantUI/Desktop/`, `TournamentAssistant-Standalone-<version>.qmod`, `PCVR/`).
 
 Useful switches:
 
 ```text
+-Port N                Internal container port (default 8675)
+-DeploymentMode        ReverseProxy (default) or DirectTls
 -NoRestore             Do not run npm install/ci or qpm restore
 -NoDockerBuild         Prepare/build clients without building the server image
 -NativeServerPublish   Also create a native dotnet publish artifact
@@ -120,223 +121,55 @@ Useful switches:
 -PcvrReferencesRoot    Root containing one reference directory per version
 ```
 
+Fully non-interactive, reverse-proxy (the common case):
+
+```bash
+pwsh ./scripts/build-deployment.ps1 \
+  -ServerUrl https://server.ta.example.com \
+  -Version 1.6.0 \
+  -DeploymentMode ReverseProxy \
+  -SkipCertificates
+```
+
+Direct TLS with generated local certificates (development):
+
+```bash
+pwsh ./scripts/build-deployment.ps1 \
+  -ServerUrl https://localhost \
+  -Version 1.6.0 \
+  -DeploymentMode DirectTls \
+  -CertificateMode Generate
+```
+
 ## PCVR builds from version branches
 
 The supported targets are 1.29.1, 1.34.2, 1.39.1, 1.40.8, 1.41.1, and 1.42.0. The builder uses `master` for 1.29.1 and `ssl-tauri-discord-<version>` for the other targets. It prefers local branches and falls back to `origin` tracking refs. Fetch and update the refs you intend to release before building.
 
-Use `-NoMerge` to build the exact version-branch commits. Omit it to combine the version branches with the current commit or a specific `-SourceBranch` in Git before staging the build. The plugin-only path uses committed sources and preserves tracked and untracked work in the checkout. Initialize the protobuf submodule and make sure the NuGet packages directory is available before compiling.
+Use `-NoMerge` to build the exact version-branch commits. Omit it to combine the version branches with the current commit or a specific `-SourceBranch` before staging. Initialize the protobuf submodule and make sure the NuGet packages directory is available before compiling.
 
-On the Windows build host, either arrange full game installs as:
-
-```text
-O:\BSManager\BSInstances\1.29.1\Beat Saber_Data\Managed\
-O:\BSManager\BSInstances\1.29.1\Plugins\
-...
-O:\BSManager\BSInstances\1.42.0\Beat Saber_Data\Managed\
-O:\BSManager\BSInstances\1.42.0\Plugins\
-```
-
-or create a reference-only root with the same version subdirectories and pass `-ReferencesRoot`.
-
-Build every PCVR target without touching the current branch:
+On the Windows build host, either arrange full game installs under `O:\BSManager\BSInstances\<version>\...`, or create a reference-only root with the same version subdirectories and pass `-ReferencesRoot`.
 
 ```powershell
-pwsh ./build-all-versions.ps1 `
-  -SkipUi -NoMerge `
-  -GameVersion All `
-  -PluginVersion 1.5.0 `
-  -BeatSaberBaseDir 'O:\BSManager\BSInstances'
+pwsh ./build-all-versions.ps1 -SkipUi -NoMerge -GameVersion All -PluginVersion 1.6.0 -BeatSaberBaseDir 'O:\BSManager\BSInstances'
+pwsh ./build-all-versions.ps1 -SkipUi -NoMerge -GameVersion 1.40.8 -PluginVersion 1.6.0
 ```
 
-Build one target or inspect its generated source without compiling:
+With `-PluginVersion`, the builder stamps that version into the plugin and writes DLLs to `Artifacts/<plugin-version>/PCVR/` as `TournamentAssistant_<game-version>.dll`. Staged sources live under `.build/build-all-versions/<run>/<game-version>`; `-NoBuild` prepares sources without compiling, `-KeepStage` keeps them after a successful compile.
 
-```powershell
-pwsh ./build-all-versions.ps1 -SkipUi -NoMerge -GameVersion 1.40.8 -PluginVersion 1.5.0
-pwsh ./build-all-versions.ps1 -NoMerge -GameVersion 1.42.0 -PluginVersion 1.5.0 -NoBuild
-```
+## Running the server
 
-With `-PluginVersion`, the builder stamps that version into the plugin and writes DLLs to `Artifacts/<plugin-version>/PCVR/`. Without it, the version comes from each branch and DLLs go to `Artifacts/Plugin/`. The filenames use `TournamentAssistant_<game-version>.dll` in both cases. Use `-OutputDirectory` to choose a different PCVR folder. The builder replaces the DLLs it produces and preserves other artifacts and installed game plugins.
-
-`-NoBuild` prepares and retains sources without compiling or running the UI build. `-KeepStage` keeps the sources after a successful compile. Staged sources live under `.build/build-all-versions/<run>/<game-version>`. Builds that fail also retain their stage for inspection.
-
-The complete deployment build includes PCVR by default and carries the deployment server address and ports into each staged plugin:
-
-```powershell
-pwsh ./scripts/build-deployment.ps1 `
-  -ServerUrl https://server.ta.example.com `
-  -Version 1.5.0 `
-  -DeploymentMode DirectTls `
-  -CertificateMode Keep `
-  -PcvrGameVersion All `
-  -BeatSaberBaseDir 'O:\BSManager\BSInstances'
-```
-
-# Certificates
-
-The server always requires these files, even when a reverse proxy terminates web TLS:
-
-```text
-deployment/files/server.pfx             password: password
-deployment/files/player.pfx             password: TAPlayerPass
-deployment/files/mock.pfx               password: password
-deployment/files/beatkhana-public.pem
-```
-
-`server.pfx` secures raw port 8675 and signs server tokens. `player.pfx` supports legacy player and long-lived bot identity. `mock.pfx` supports development authentication. `beatkhana-public.pem` verifies BeatKhana game tokens used by standalone.
-
-### Generate mode
-
-Generate mode creates self-signed server/player/mock certificates using RSA-3072 and creates a placeholder BeatKhana keypair. It is sufficient to start and test the server locally.
-
-The generated `beatkhana-public.pem` cannot verify real BeatKhana tokens. For a real Quest deployment, replace it with BeatKhana's production public key or choose Import mode with the production file set.
-
-### Import mode
-
-The import directory must contain exactly:
-
-```text
-server.pfx
-player.pfx
-mock.pfx
-beatkhana-public.pem
-```
-
-The script copies and validates all four. Importing directly from `deployment/files` is also supported.
-
-### Public server certificate with Certbot
-
-Point the domain's A/AAAA records at the host and allow inbound TCP 80. Then run:
+Copy `.env.example` to `.env` and fill it in (or let the build script write the deployment keys), then:
 
 ```bash
-sudo apt-get install -y certbot openssl
-sudo certbot certonly --standalone \
-  --preferred-challenges http \
-  --agree-tos \
-  --no-eff-email \
-  --email YOUR_EMAIL_ADDRESS \
-  -d server.ta.example.com
-
-mkdir -p /secure/ta-certificates
-
-sudo openssl pkcs12 -export \
-  -out /secure/ta-certificates/server.pfx \
-  -inkey /etc/letsencrypt/live/server.ta.example.com/privkey.pem \
-  -in /etc/letsencrypt/live/server.ta.example.com/fullchain.pem \
-  -name server.ta.example.com \
-  -keypbe PBE-SHA1-3DES \
-  -certpbe PBE-SHA1-3DES \
-  -macalg sha1 \
-  -passout pass:password
-
-sudo chown "$(id -u):$(id -g)" /secure/ta-certificates/server.pfx
-chmod 600 /secure/ta-certificates/server.pfx
-```
-
-Copy the production `player.pfx`, `mock.pfx`, and `beatkhana-public.pem` into `/secure/ta-certificates`, then use Import mode. The explicit PKCS#12 algorithms keep the PFX compatible with the server's .NET Core 3.1 runtime.
-
-## 4. Review generated configuration
-
-The build script creates or updates:
-
-```text
-.env
-deployment/files/serverConfig.json
-deployment/files/FileServerContent/
-```
-
-Compose maps the configurable public ports from `.env` onto the server's fixed
-internal ports (8675, 8676, 8677, and 8678). A reference file is available at
-`.env.example`; normally the build script should create `.env` for you.
-
-Existing Discord secrets in `serverConfig.json` are preserved. A new file contains placeholders. Edit its private copy if Discord is needed:
-
-```json
-{
-  "discordClientId": "YOUR_CLIENT_ID",
-  "discordClientSecret": "YOUR_CLIENT_SECRET",
-  "botToken": "YOUR_BOT_TOKEN"
-}
-```
-
-Never commit `deployment/files`; it contains private keys, databases, uploaded files, and credentials and is excluded by `.gitignore`.
-
-Tournaments with replay recording on keep their players' replays in Postgres. Add the database to `serverConfig.json`, the table is created on first use:
-
-```json
-{
-  "replayDatabaseUrl": "postgres://user:password@host:5432/database?sslmode=require",
-  "replayDownloadBaseUrl": "https://ta.example.com"
-}
-```
-
-`replayDownloadBaseUrl` is only needed behind a reverse proxy, it defaults to `https://<serverAddress>:8678`. Without a database, or while it can't be reached, replays aren't stored and are only passed on once to webhooks and admins that are connected.
-
-### File storage (S3)
-
-Uploaded images, shared custom sabers and replays are kept in an S3 compatible bucket (the default is the self hosted SeaweedFS at `https://api.s3.beatkhana.com`, bucket `tournamentassistant`). The settings live in `deployment/files/serverConfig.json`. The server adds them with their defaults on first start; fill in the keys and restart:
-
-```json
-{
-  "s3Endpoint": "https://api.s3.beatkhana.com",
-  "s3Bucket": "tournamentassistant",
-  "s3Region": "us-east-1",
-  "s3AccessKey": "ACCESS_KEY",
-  "s3SecretKey": "SECRET_KEY"
-}
-```
-
-Objects are stored as `images/<guid>`, `sabers/<guid>.<saber|whacker|qsaber>` and `replays/<tournament>/<guid>.tarf`. Where every file lives is indexed in `files/FileDatabase.db` (SQLite). Without keys, files stay on local disk under `files/FileServerContent`, as before.
-
-On every start the server moves what is still local to the bucket in the background: images from `files/FileServerContent` (the originals are kept in `files/FileServerContent/.migrated`) and replays still held in Postgres. Files already in the bucket with the same size are not uploaded again, so restarts never duplicate anything.
-
-Shared sabers are named by their content (a guid made from the file's SHA-256), so the same saber is only stored once. Anyone can download one with `GET /api/sabers/<guid>`; replays reference it in their header's custom fields as `sabers: <guid>`.
-
-Direct TLS produces settings equivalent to:
-
-```json
-{
-  "port": "8675",
-  "overlayPort": "8676",
-  "websocketUseSsl": "True",
-  "apiUseSsl": "True",
-  "oauthPort": "0"
-}
-```
-
-Reverse-proxy mode uses `False` for both web SSL settings. Raw port 8675 remains TLS in both modes.
-
-Validate before startup:
-
-```bash
-docker compose -f compose.yml config
-
-for file in serverConfig.json server.pfx player.pfx mock.pfx beatkhana-public.pem; do
-  test -r "deployment/files/$file" || { echo "Missing deployment/files/$file"; exit 1; }
-done
-
-openssl pkcs12 -in deployment/files/server.pfx -passin pass:password -info -noout -legacy
-openssl pkcs12 -in deployment/files/player.pfx -passin pass:TAPlayerPass -info -noout -legacy
-openssl pkcs12 -in deployment/files/mock.pfx -passin pass:password -info -noout -legacy
-```
-
-Omit `-legacy` on OpenSSL 1.1 if it is not recognized.
-
-```bash
+docker compose -f compose.yml config          # validate
 docker compose -f compose.yml up -d
 docker compose -f compose.yml ps
 docker compose -f compose.yml logs -f tournament-assistant-server
 ```
 
-First startup creates persistent SQLite state beneath `deployment/files`:
+First startup creates persistent SQLite state under `deployment/files` (mounted at `/app/files`): `TournamentDatabase.db`, `QualifierDatabase.db`, `UserDatabase.db`, the file index `FileDatabase.db`, `jwt-private.pem` (if generated), and `FileServerContent/` for local file storage. Never commit `deployment/files`; it holds keys, databases, uploaded files and credentials and is excluded by `.gitignore`.
 
-```text
-TournamentDatabase.db
-QualifierDatabase.db
-UserDatabase.db
-FileServerContent/
-```
-
-Stop or restart without deleting data:
+Stop / start / restart without deleting data:
 
 ```bash
 docker compose -f compose.yml stop
@@ -344,112 +177,114 @@ docker compose -f compose.yml start
 docker compose -f compose.yml restart tournament-assistant-server
 ```
 
-Expose ports 8675, 8676, and 8678. OAuth 8677 remains loopback-only and disabled unless intentionally configured.
+### Firewall
 
-```bash
-sudo ufw allow 8675/tcp
-sudo ufw allow 8676/tcp
-sudo ufw allow 8678/tcp
-```
+Behind a proxy, only the proxy's public port (443) needs to be open; the server binds to `127.0.0.1:${TA_PORT}`. In direct mode, open `TA_PUBLIC_PORT`.
 
-Verify from another machine:
+## File storage (S3) and migrations
 
-```bash
-openssl s_client \
-  -connect server.tournamentassistant.net:8675 \
-  -servername server.tournamentassistant.net </dev/null
+Uploaded images, shared custom sabers and replays are kept in an S3-compatible bucket (default: self-hosted SeaweedFS at `https://api.s3.beatkhana.com`, bucket `tournamentassistant`). Set `TA_S3_ACCESS_KEY` / `TA_S3_SECRET_KEY` to enable it; without keys, files stay on local disk under `files/FileServerContent`.
 
-curl -I https://server.tournamentassistant.net:8678/swagger/index.html
-websocat wss://server.tournamentassistant.net:8676/live/u/7651234561789123
-```
+Objects are stored as `images/<guid>`, `sabers/<guid>.<saber|whacker|qsaber>` and `replays/<tournament>/<guid>.tarf`; where each file lives is indexed in `files/FileDatabase.db`.
 
-The WebSocket remains connected and silent until that platform ID publishes replay data.
+**Migrations are scripts, never a startup step.** A freshly configured server never touches the database or bucket on its own. Move existing content deliberately:
 
-Certbot renews PEM files, not `server.pfx`. A Certbot deploy hook must repeat the PKCS#12 export and then run:
+```powershell
+# Move local files (and, with -IncludeReplays, the Postgres replay archive) into the bucket
+./scripts/migrate-files-to-s3.ps1
+./scripts/migrate-files-to-s3.ps1 -IncludeReplays
 
-```bash
-cd /opt/TournamentAssistant
+# Point every tournament at the single public endpoint (run after the move to 443, then restart)
+./scripts/set-tournament-server.ps1 -Address server.ta.example.com -Port 443
 docker compose -f compose.yml restart tournament-assistant-server
 ```
 
-In reverse-proxy mode `.env` publishes ports 8676 and 8678 only on `127.0.0.1`; port 8675 remains public. Terminate HTTPS/WSS at Nginx, NPM, or Caddy.
+Both scripts run the server's one-shot maintenance modes (`--migrate-files`, `--migrate-replays`, `--set-tournament-server`) in a throwaway container that shares the live `.env` and `deployment/files` volume.
 
-Nginx example:
+## Custom sabers from a URL
+
+Shared sabers are named by their content (a guid made from the file's SHA-256), so the same saber is only stored once, and anyone can download one with `GET /api/sabers/<guid>`.
+
+Replays reference the saber in their TARF header's custom fields. The raw reference is kept exactly as before so **every existing TARF decoder still reads it unchanged**:
+
+- `sabers` — the guid (the raw reference)
+- `sabers_url` — the ready-made download URL (added, optional)
+- `sabers_endpoint` — the base the file is served from, so the file is at `{endpoint}{guid}` (added, optional)
+
+A decoder that only knows `sabers` ignores the two added fields. During **live replay streaming** the whole reference travels in the `ReplayStreamStart` extension `ta:saber` (a JSON `{guid, fileName, url, endpoint}`), which the server caches and hands to any viewer, including one that joins mid-stream. On the PCVR plugin and the Quest standalone the saber is hashed and uploaded in the background when the song loads (only when saber sharing is enabled), so the reference is ready by the time gameplay starts.
+
+## Reverse proxy
+
+Behind a proxy, `TA_BIND=127.0.0.1` keeps the server loopback-only; the proxy terminates TLS and forwards **everything** to the one port with WebSocket upgrade enabled. A single location is enough:
 
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name server.tournamentassistant.net;
+    server_name server.ta.example.com;
 
-    ssl_certificate     /etc/letsencrypt/live/server.tournamentassistant.net/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/server.tournamentassistant.net/privkey.pem;
-
-    location /api/ {
-        proxy_pass http://127.0.0.1:8678;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
-    }
-
-    location /swagger/ {
-        proxy_pass http://127.0.0.1:8678;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
-    }
+    ssl_certificate     /etc/letsencrypt/live/server.ta.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/server.ta.example.com/privkey.pem;
 
     location / {
-        proxy_pass http://127.0.0.1:8676;
+        proxy_pass http://127.0.0.1:8675;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
     }
 }
 ```
 
-Public endpoints become:
+Public endpoints then become:
 
 ```text
-wss://server.tournamentassistant.net/live/u/PLATFORM_ID
-https://server.tournamentassistant.net/api/file/FILE_ID
-https://server.tournamentassistant.net/swagger/index.html
+wss://server.ta.example.com/                         (game clients, website)
+wss://server.ta.example.com/live/u/PLATFORM_ID       (live replay viewers)
+https://server.ta.example.com/api/file/FILE_ID
+https://server.ta.example.com/api/sabers/GUID
+https://server.ta.example.com/swagger/index.html
 ```
 
-NPM needs one WebSocket-enabled proxy host forwarding `/` to 8676 and custom locations `/api/` and `/swagger/` forwarding to 8678. Do not configure NPM as an HTTP proxy for 8675.
+With Nginx Proxy Manager, create one WebSocket-enabled proxy host forwarding `/` to `127.0.0.1:8675` with "Websockets Support" on — no per-path locations are needed.
+
+Verify from another machine:
 
 ```bash
-pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://localhost \
-  -Version 1.5.0 \
-  -DeploymentMode DirectTls \
-  -CertificateMode Generate
-
-docker compose -f compose.yml up -d
-docker compose -f compose.yml logs -f tournament-assistant-server
+curl -I https://server.ta.example.com/swagger/index.html
+websocat wss://server.ta.example.com/live/u/7651234561789123
 ```
 
-Because the certificate is self-signed, browser and desktop clients must trust `deployment/files/server.crt`.
+The live WebSocket stays connected and silent until that platform ID publishes replay data.
+
+## Direct TLS (no proxy)
+
+Set `TA_USE_TLS=true` and provide a PFX (`TA_TLS_PFX_PATH`, `TA_TLS_PFX_PASSWORD`). Generate self-signed certificates for development with `-CertificateMode Generate`. Because the certificate is self-signed, clients must trust `deployment/files/server.crt`.
+
+For a public certificate, obtain one with Certbot and export to PKCS#12 with the SHA1/3DES options (kept compatible with the server's .NET Core 3.1 runtime):
 
 ```bash
-curl -k -I https://127.0.0.1:8678/swagger/index.html
-openssl s_client -connect 127.0.0.1:8675 -servername localhost </dev/null
-websocat --insecure wss://127.0.0.1:8676/live/u/test-player
+sudo certbot certonly --standalone --preferred-challenges http --agree-tos --no-eff-email \
+  --email YOUR_EMAIL -d server.ta.example.com
+
+sudo openssl pkcs12 -export \
+  -out deployment/files/server.pfx \
+  -inkey /etc/letsencrypt/live/server.ta.example.com/privkey.pem \
+  -in /etc/letsencrypt/live/server.ta.example.com/fullchain.pem \
+  -name server.ta.example.com \
+  -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -passout pass:password
 ```
 
-Back up the complete persistent directory:
+Certbot renews PEM files, not the PFX; a deploy hook must repeat the export and `docker compose restart tournament-assistant-server`. The JWT signing and BeatKhana keys are unaffected by certificate renewal.
+
+## Upgrades and backup
+
+Back up the persistent directory, then rebuild and recreate:
 
 ```bash
 tar -czf "ta-files-$(date +%Y%m%d-%H%M%S).tar.gz" deployment/files
-```
 
-Then rebuild and recreate the container:
-
-```bash
-pwsh ./scripts/build-deployment.ps1 \
-  -ServerUrl https://server.ta.example.com \
-  -Version NEW_VERSION \
-  -DeploymentMode DirectTls \
-  -CertificateMode Keep
-
+pwsh ./scripts/build-deployment.ps1 -ServerUrl https://server.ta.example.com -Version NEW_VERSION -DeploymentMode ReverseProxy -SkipCertificates
 docker compose -f compose.yml up -d --force-recreate
 docker compose -f compose.yml logs -f tournament-assistant-server
 ```
@@ -458,10 +293,9 @@ Do not delete `deployment/files` during an update.
 
 ## Troubleshooting
 
-- `BIO_new_file:no such file`: a required file is absent from `/app/files`. Run the section 4 file check and inspect `docker compose config`.
-- PFX password/algorithm failure: server and mock use `password`; player uses `TAPlayerPass`. Re-export with the SHA1/3DES options above.
-- Quest connects but cannot authenticate: a generated placeholder BeatKhana key cannot verify production tokens. Import the real `beatkhana-public.pem`.
-- Browser TLS error on 8676/8678: direct mode needs a trusted certificate; proxy mode needs `websocketUseSsl=False` and `apiUseSsl=False` internally.
-- Nginx/NPM 502: verify loopback endpoints before debugging the proxy.
-- No replay data: enable replay streaming and subscribe with the exact authenticated platform ID.
-- Viewer joining mid-song gets no map: the server must be 1.3.0+ so it sends cached start metadata first.
+- **A file is missing from `/app/files`**: inspect `docker compose -f compose.yml config` and confirm the `deployment/files` bind mount.
+- **Quest connects but cannot authenticate**: a generated placeholder BeatKhana key cannot verify production tokens. Set `TA_BEATKHANA_PUBLIC_KEY` (or `files/beatkhana-public.pem`) to BeatKhana's real public key.
+- **Clients can't connect through the proxy**: the proxy host must have WebSocket support on and forward `/` to the one port; don't split `/api` to a different backend.
+- **No replay data on `/live`**: enable replay streaming on the tournament and subscribe with the exact authenticated platform ID.
+- **Viewer joining mid-song gets no map (or no saber)**: the server sends cached start metadata (and the `ta:saber` reference) to late joiners; make sure the server is on this version.
+- **Tournaments still advertise an old port**: run `scripts/set-tournament-server.ps1` and restart the server.
