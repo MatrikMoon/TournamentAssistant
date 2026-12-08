@@ -1,4 +1,4 @@
-name: tournament-assistant
+name: tournamentassistant
 
 # One service, one port, one file. The server serves websockets, /api, /live, /swagger, /bks and oauth all on
 # TA_PORT over plain http/ws; a reverse proxy terminates TLS and upgrades to https/wss. All configuration comes
