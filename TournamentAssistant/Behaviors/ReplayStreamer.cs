@@ -4,8 +4,10 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using TournamentAssistant.Utilities;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.Models.Replay;
+using TournamentAssistantShared.Sabers;
 using UnityEngine;
 using Match = TournamentAssistantShared.Models.Match;
 
@@ -171,6 +173,21 @@ namespace TournamentAssistant.Behaviors
                 packet.Start.ReplayMetadata.JumpDistance, environment, rawDifficulty));
             var hsvProfile = ReplayPlaySettings.CreateHsvProfile();
             if (hsvProfile != null) packet.Start.ReplayExtensions.Add(hsvProfile);
+
+            // Share the custom saber over the live stream too. Prepare() may already have uploaded it (it runs on
+            // song load); if it's ready, carry the reference in the start packet, which the server caches and
+            // replays to viewers who join mid-song. If it isn't ready yet, we simply don't send it this run.
+            SaberSharing.Prepare(Client);
+            var saber = SaberSharing.CompletedReference(Client);
+            if (saber != null)
+            {
+                packet.Start.ReplayExtensions.Add(new ReplayExtension
+                {
+                    Id = SaberFiles.LiveExtensionId,
+                    Version = 1,
+                    Payload = System.Text.Encoding.UTF8.GetBytes(saber.ToJson())
+                });
+            }
             return packet;
         }
 

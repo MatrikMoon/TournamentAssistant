@@ -308,7 +308,7 @@ namespace TournamentAssistant.Utilities
         private class Preparation
         {
             public string Key;
-            public Task<string> Upload;
+            public Task<SaberReference> Upload;
         }
 
         private static Preparation _preparation;
@@ -317,28 +317,29 @@ namespace TournamentAssistant.Utilities
         public static void Prepare(PluginClient client)
         {
             if (client?.Connected != true) return;
-            GuidForReplay(client);
+            ReferenceForReplay(client);
         }
 
-        // The guid of the selected saber once it's on the server, or "" when there's nothing to share. Call on the main thread:
-        // the selection is read now, the hashing and upload happen in the background.
-        // The same unchanged file reuses its upload, another selection or a replaced file starts again
-        public static Task<string> GuidForReplay(PluginClient client)
+        // The reference of the selected saber once it's on the server (its guid and where to fetch the file), or
+        // null when there's nothing to share. Call on the main thread: the selection is read now, the hashing and
+        // upload happen in the background. The same unchanged file reuses its upload, another selection or a
+        // replaced file starts again
+        public static Task<SaberReference> ReferenceForReplay(PluginClient client)
         {
-            if (!Enabled || client == null) return Task.FromResult("");
+            if (!Enabled || client == null) return Task.FromResult<SaberReference>(null);
 
             var file = CurrentSaberFile();
-            if (file == null) return Task.FromResult("");
+            if (file == null) return Task.FromResult<SaberReference>(null);
 
             FileInfo info;
             try
             {
                 info = new FileInfo(file);
-                if (!info.Exists) return Task.FromResult("");
+                if (!info.Exists) return Task.FromResult<SaberReference>(null);
             }
             catch
             {
-                return Task.FromResult("");
+                return Task.FromResult<SaberReference>(null);
             }
 
             var key = $"{file}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
@@ -347,7 +348,7 @@ namespace TournamentAssistant.Utilities
                 if (_preparation != null && _preparation.Key == key)
                 {
                     var upload = _preparation.Upload;
-                    var failed = upload.IsFaulted || upload.IsCanceled || (upload.Status == TaskStatus.RanToCompletion && upload.Result == "");
+                    var failed = upload.IsFaulted || upload.IsCanceled || (upload.Status == TaskStatus.RanToCompletion && upload.Result == null);
                     if (!failed) return upload;
                 }
 
@@ -356,7 +357,18 @@ namespace TournamentAssistant.Utilities
             }
         }
 
-        private static async Task<string> Upload(PluginClient client, string file)
+        // The completed reference if the current preparation already finished successfully, else null. Never blocks,
+        // so the live stream's start packet can include the saber when it's ready and simply skip it when it isn't yet
+        public static SaberReference CompletedReference(PluginClient client)
+        {
+            Task<SaberReference> upload;
+            lock (_lock) upload = _preparation?.Upload;
+            if (upload == null || upload.Status != TaskStatus.RanToCompletion) return null;
+            var reference = upload.Result;
+            return reference != null && reference.HasGuid ? reference : null;
+        }
+
+        private static async Task<SaberReference> Upload(PluginClient client, string file)
         {
             try
             {
@@ -365,37 +377,44 @@ namespace TournamentAssistant.Utilities
                 if (size <= 0 || size > SaberFiles.MaxSize)
                 {
                     Logger.Warning($"Not sharing {fileName}, it is {size / 1024 / 1024} MB and at most {SaberFiles.MaxSize / 1024 / 1024} MB can be shared");
-                    return "";
+                    return null;
                 }
 
                 var data = File.ReadAllBytes(file);
                 if (!SaberFiles.LooksLikeSaber(fileName, data))
                 {
                     Logger.Warning($"Not sharing {fileName}, it doesn't look like a saber file");
-                    return "";
+                    return null;
                 }
 
                 var guid = SaberGuid.FromData(data);
                 if (client.Connected != true)
                 {
                     Logger.Warning($"Not sharing {fileName}, not connected to the server");
-                    return "";
+                    return null;
                 }
 
                 var response = await client.SubmitSaber(guid, fileName, data);
                 if (response?.submit_saber?.Complete == true)
                 {
+                    var url = response.submit_saber.DownloadUrl;
                     Logger.Info($"Shared custom saber {fileName} as {guid}");
-                    return guid;
+                    return new SaberReference
+                    {
+                        Guid = guid,
+                        FileName = fileName,
+                        Url = string.IsNullOrWhiteSpace(url) ? null : url,
+                        Endpoint = SaberReference.EndpointFromUrl(url),
+                    };
                 }
 
                 Logger.Warning($"Failed to share custom saber {fileName}: {response?.submit_saber?.Message ?? "no response"}");
-                return "";
+                return null;
             }
             catch (Exception e)
             {
                 Logger.Error($"Failed to share custom saber {file}: {e.Message}");
-                return "";
+                return null;
             }
         }
     }
