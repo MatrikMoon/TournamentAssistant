@@ -46,7 +46,7 @@ namespace TournamentAssistant.UI.ViewControllers
         private string ip = string.Empty;
 
         [UIValue("port")]
-        private string port = "8676";
+        private string port = "443";
 
         [UIAction("ipConnect")]
         public void OnConnect()
