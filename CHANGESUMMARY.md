@@ -111,6 +111,23 @@ should be deliberate. Explicitly requested.
 `SetTournamentServer`), `Entry.cs` (CLI dispatch), `scripts/migrate-files-to-s3.ps1`,
 `scripts/set-tournament-server.ps1`.
 
+## 6. Replays: SQLite metadata, files on S3, no Postgres
+
+**What changed.** The Postgres `ta_replays` store is gone from the runtime. Replays now follow the same pattern
+as tournaments and users: a SQLite metadata database (`files/ReplayDatabase.db`) holds one row per replay, and
+the `.tarf` file lives in object storage through `FileService` (S3, or local `FileServerContent` without S3).
+`TA_REPLAY_DATABASE_URL` is no longer read — it is out of `.env` and `.env.example`. Importing an old Postgres
+archive is a one-time, opt-in step: `--migrate-replays <postgres-url>` (and `-PostgresUrl` on
+`migrate-files-to-s3.ps1`), with the URL passed on the command line only.
+
+**Why.** No service should depend on Postgres just to keep replay metadata; metadata belongs in the same kind
+of SQLite database every other entity already uses, with the bytes in the bucket. Explicitly requested.
+
+**Key files.** `TournamentAssistantServer/Database/Models/Replay.cs`,
+`TournamentAssistantServer/Database/Contexts/ReplayDatabaseContext.cs`,
+`TournamentAssistantServer/Replays/ReplayStorage.cs` (SQLite + `FileService`, plus `ImportFromPostgres`),
+`Database/DatabaseService.cs`, `ServerConfig.cs` (dropped `ReplayDatabaseUrl`), `Entry.cs`, `.env.example`.
+
 ## How it was tested
 
 - **Server** (`TournamentAssistantServer`, netcoreapp3.1 via the .NET 9 SDK): builds clean, 0 errors —
@@ -120,9 +137,13 @@ should be deliberate. Explicitly requested.
   covering `SaberReference`, the single-port constants, the `Scraper` port changes and the TARF `info` output.
 - **PowerShell scripts**: all three (`build-deployment.ps1`, `migrate-files-to-s3.ps1`,
   `set-tournament-server.ps1`) parse clean with the PowerShell AST parser.
-- **Server deploy + single-port connectivity / auth**: to be verified on
-  `server.ta.artemis.shyyluna.dev` (build image, migrate `.env`, redeploy, check `/swagger`, a `/` websocket,
-  and a mock-token auth handshake).
+- **Server deploy + single-port connectivity**: verified on `server.ta.artemis.shyyluna.dev`. The image builds
+  and runs with no Postgres dependency; the public endpoint is reachable through the reverse proxy (`/` 404s a
+  plain GET, the download route returns 401 unauthenticated — both reaching the TA server). The Postgres
+  containers were left untouched (`--no-deps`).
+- **Replay store (SQLite + S3)**: the one-time `--migrate-replays` import moved the three old `ta_replays` rows
+  into `files/ReplayDatabase.db`, keeping their existing S3 keys (already indexed in `FileDatabase.db`), and
+  `TA_REPLAY_DATABASE_URL` was removed from the deployed `.env`.
 
 ## Not compiled in this environment
 

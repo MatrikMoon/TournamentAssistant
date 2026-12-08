@@ -41,7 +41,6 @@ TA_BEATKHANA_PUBLIC_KEY=     # BeatKhana's public key, used to verify sign-in to
 TA_DISCORD_CLIENT_ID=
 TA_DISCORD_CLIENT_SECRET=
 TA_BOT_TOKEN=
-TA_REPLAY_DATABASE_URL=postgres://user:password@host:5432/database?sslmode=require
 TA_S3_ENDPOINT=https://api.s3.beatkhana.com
 TA_S3_BUCKET=tournamentassistant
 TA_S3_REGION=us-east-1
@@ -187,12 +186,17 @@ Uploaded images, shared custom sabers and replays are kept in an S3-compatible b
 
 Objects are stored as `images/<guid>`, `sabers/<guid>.<saber|whacker|qsaber>` and `replays/<tournament>/<guid>.tarf`; where each file lives is indexed in `files/FileDatabase.db`.
 
+Replays themselves follow the same pattern as tournaments and users: a SQLite metadata database, `files/ReplayDatabase.db`, holds one row per replay (who, what map, when, size, storage key), and the `.tarf` file lives in the bucket. There is no Postgres dependency at runtime. A one-time import from an old Postgres replay archive is available through `--migrate-replays` (below).
+
 **Migrations are scripts, never a startup step.** A freshly configured server never touches the database or bucket on its own. Move existing content deliberately:
 
 ```powershell
-# Move local files (and, with -IncludeReplays, the Postgres replay archive) into the bucket
+# Move local files into the bucket
 ./scripts/migrate-files-to-s3.ps1
-./scripts/migrate-files-to-s3.ps1 -IncludeReplays
+
+# One-time only: import an old Postgres replay archive into files/ReplayDatabase.db + the bucket.
+# The Postgres URL is passed on the command line and is never read from .env.
+./scripts/migrate-files-to-s3.ps1 -PostgresUrl "postgres://user:password@host:5432/database?sslmode=require"
 
 # Point every tournament at the single public endpoint (run after the move to 443, then restart)
 ./scripts/set-tournament-server.ps1 -Address server.ta.example.com -Port 443
