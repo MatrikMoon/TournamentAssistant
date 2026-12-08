@@ -120,7 +120,8 @@ namespace TournamentAssistantServer.PacketService
                     {
                         Command = new Command
                         {
-                            DiscordAuthorize = OAuthServer.GetOAuthUrl(user.id.ToString())
+                            // Empty when Discord OAuth isn't configured (the usual case now that sign-in is BeatKhana)
+                            DiscordAuthorize = OAuthServer?.GetOAuthUrl(user.id.ToString()) ?? string.Empty
                         }
                     });
                     return;

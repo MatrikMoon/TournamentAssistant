@@ -15,10 +15,8 @@ WORKDIR "/src/TournamentAssistantServer"
 RUN dotnet publish "TournamentAssistantServer.csproj" -c Release -o /app/publish /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:3.1.32-focal AS final
+# Everything is served on one port (default 8675); set TA_PORT to change it.
 EXPOSE 8675
-EXPOSE 8676
-EXPOSE 8677
-EXPOSE 8678
 WORKDIR /app
 COPY --from=publish /app/publish .
 ENTRYPOINT ["dotnet", "TournamentAssistantServer.dll"]

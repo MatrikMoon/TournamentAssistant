@@ -53,15 +53,15 @@ namespace TournamentAssistantServer
 
         private ServerConfig Config { get; set; }
 
-        public string ReplayDownloadBaseUrl => Config.ReplayDownloadBaseUrl;
+        public string ReplayDownloadBaseUrl => Config.PublicBaseUrl;
 
-        // The public address of the REST API, used in links to stored files
-        public string ApiBaseUrl => Config.ReplayDownloadBaseUrl;
+        // The public base URL of the server, used in links to stored files (e.g. {ApiBaseUrl}/api/sabers/{guid})
+        public string ApiBaseUrl => Config.PublicBaseUrl;
 
-        public X509Certificate2 GetApiCertificate()
-        {
-            return Config.ApiUseSsl ? Config.ServerCert : null;
-        }
+        // The one port everything is served on, and whether to terminate TLS in-process (only without a proxy)
+        public int ListenPort => Config.ListenPort;
+        public bool UseTls => Config.UseTls;
+        public X509Certificate2 TlsCertificate => Config.TlsCertificate;
 
         public Task BroadcastReplayStream(Guid publisherId, string platformId, string playerName, ReplayStreamPacket packet) =>
             server.BroadcastReplayStream(publisherId, platformId, playerName, packet);
@@ -132,8 +132,8 @@ namespace TournamentAssistantServer
                 await ReplayStorage.MigrateToObjectStorage();
             });
 
-            // Set up Authorization Manager
-            AuthorizationService = new AuthorizationService(DatabaseService, Config.ServerCert, Config.BeatKhanaPublicKey, Config.PluginCert, Config.MockCert);
+            // Set up Authorization Manager. Keys are non-expiring RSA keys, not X509 certs
+            AuthorizationService = new AuthorizationService(DatabaseService, Config.ServerSigningKey, Config.BeatKhanaPublicKey, Config.PluginPublicKey, Config.MockPublicKey);
 
             // Create the default server list
             ServerConnections = new List<TAClient>();
@@ -155,27 +155,23 @@ namespace TournamentAssistantServer
 
             Logger.Info("Starting the server...");
 
-            // Set up OAuth Server if applicable settings have been set
-            if (Config.OAuthPort > 0)
+            // Set up OAuth Server if Discord credentials are configured. It no longer has its own listener;
+            // OAuthController serves its callback on the one Kestrel port at /oauth
+            if (Config.OAuthConfigured)
             {
-                oauthServer = new OAuthServer(AuthorizationService, Config.Address, Config.OAuthPort, Config.OAuthClientId, Config.OAuthClientSecret);
+                oauthServer = new OAuthServer(AuthorizationService, Config.OAuthRedirectUrl, Config.OAuthClientId, Config.OAuthClientSecret);
                 oauthServer.UserNeedsToUpdate += OAuthServer_UserNeedsToUpdate;
-                oauthServer.Start();
             }
 
-            // Set up event listeners
-            server = new Server(
-                Config.Port,
-                Config.ServerCert,
-                Config.WebsocketPort,
-                Config.WebsocketUseSsl ? Config.ServerCert : null
-            );
+            // The server no longer owns listeners; Kestrel accepts every connection and hands websockets here
+            server = new Server();
             server.ClientConnected += Server_ClientConnected;
             server.ClientDisconnected += Server_ClientDisconnected;
             server.PacketReceived += Server_PacketReceived_AckHandler;
 
             var serviceCollection = new ServiceCollection()
                 .AddSingleton(this)
+                .AddSingleton(server)
                 .AddSingleton(StateManager)
                 .AddSingleton(DatabaseService)
                 .AddSingleton(AuthorizationService)
@@ -189,6 +185,12 @@ namespace TournamentAssistantServer
                 serviceCollection.AddSingleton(QualifierBot);
             }
 
+            // Registered so OAuthController can reach it. Absent when Discord OAuth is not configured
+            if (oauthServer != null)
+            {
+                serviceCollection.AddSingleton(oauthServer);
+            }
+
             var serviceProvider = serviceCollection.BuildServiceProvider();
 
             PacketService = new PacketService.PacketService(this, AuthorizationService, DatabaseService, oauthServer);
@@ -196,17 +198,17 @@ namespace TournamentAssistantServer
 
             server.Start();
 
-            // Add self to known servers
+            // Add self to known servers. One public endpoint now, so the game and websocket ports are the same
             await StateManager.AddServer(new CoreServer
             {
-                Address = Config.Address == "[serverAddress]" ? "127.0.0.1" : Config.Address,
-                Port = Config.Port,
-                WebsocketPort = Config.WebsocketPort,
+                Address = Config.Address,
+                Port = Config.PublicPort,
+                WebsocketPort = Config.PublicPort,
                 Name = Config.ServerName
             });
 
             // (Optional) Verify that this server can be reached from the outside
-            await Verifier.VerifyServer(Config.Address, Config.Port);
+            await Verifier.VerifyServer(Config.Address, Config.PublicPort);
 
             if (onServiceCollectionCreated != null)
             {

@@ -11,8 +11,19 @@ namespace TournamentAssistantShared.Sabers
     {
         public const long MaxSize = 100L * 1024 * 1024;
 
-        // The replay header custom field which holds the guid of the shared saber
+        // The replay header custom field which holds the guid of the shared saber. This is the raw reference
+        // and is kept exactly as it always was, so every existing TARF decoder still reads it unchanged.
         public const string ReplayCustomField = "sabers";
+
+        // Added alongside "sabers": the endpoint a decoder can fetch the saber file from. "sabers_endpoint" is
+        // the base (so the file is at {endpoint}{guid}) and "sabers_url" is the ready-made full URL. Both are
+        // optional and purely additive; a decoder that only knows "sabers" ignores them.
+        public const string ReplayEndpointField = "sabers_endpoint";
+        public const string ReplayUrlField = "sabers_url";
+
+        // The id of the ReplayStreamStart.replay_extensions entry that carries the shared saber reference during
+        // live replay streaming. Viewers that don't know the id ignore it, matching the ScoreSaber Ludus pattern.
+        public const string LiveExtensionId = "ta:saber";
 
         public static readonly string[] Extensions = { ".saber", ".whacker", ".qsaber" };
 
@@ -40,6 +51,66 @@ namespace TournamentAssistantShared.Sabers
         public static string ContentType(string fileName)
         {
             return Path.GetExtension(fileName ?? "").ToLowerInvariant() == ".whacker" ? "application/zip" : "application/octet-stream";
+        }
+    }
+
+    // A shared saber, named by its content guid, together with where to fetch the file. Used to stamp a replay
+    // header's custom fields and to carry the saber through live replay streaming. The JSON form is the payload
+    // of the live ReplayStreamStart extension (SaberFiles.LiveExtensionId).
+    public sealed class SaberReference
+    {
+        public string Guid { get; set; }
+        public string FileName { get; set; }
+        // The ready-made URL of the file, e.g. https://host/api/sabers/{guid}
+        public string Url { get; set; }
+        // The base the file is served from, e.g. https://host/api/sabers/ (so the file is at {Endpoint}{Guid})
+        public string Endpoint { get; set; }
+
+        public bool HasGuid => !string.IsNullOrWhiteSpace(Guid);
+
+        // Derive the endpoint (everything up to and including the last '/') from a full download url
+        public static string EndpointFromUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return null;
+            var slash = url.LastIndexOf('/');
+            return slash >= 0 ? url.Substring(0, slash + 1) : url;
+        }
+
+        public string ToJson()
+        {
+            var json = new SimpleJSON.JSONObject();
+            if (!string.IsNullOrWhiteSpace(Guid)) json["guid"] = Guid;
+            if (!string.IsNullOrWhiteSpace(FileName)) json["fileName"] = FileName;
+            if (!string.IsNullOrWhiteSpace(Url)) json["url"] = Url;
+            if (!string.IsNullOrWhiteSpace(Endpoint)) json["endpoint"] = Endpoint;
+            return json.ToString();
+        }
+
+        public static SaberReference FromJson(string json)
+        {
+            try
+            {
+                var node = SimpleJSON.JSON.Parse(json ?? "");
+                if (node == null) return null;
+                var reference = new SaberReference
+                {
+                    Guid = Value(node, "guid"),
+                    FileName = Value(node, "fileName"),
+                    Url = Value(node, "url"),
+                    Endpoint = Value(node, "endpoint"),
+                };
+                return reference.HasGuid ? reference : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string Value(SimpleJSON.JSONNode node, string key)
+        {
+            var value = node[key]?.Value;
+            return string.IsNullOrWhiteSpace(value) ? null : value;
         }
     }
 

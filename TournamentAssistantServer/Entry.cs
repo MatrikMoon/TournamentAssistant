@@ -39,12 +39,13 @@ namespace TournamentAssistantServer
             {
                 webBuilder.UseKestrel(options =>
                 {
-                    options.ListenAnyIP(8678, listenOptions =>
+                    // The one port serves everything: websockets, /api, /live, /swagger, /bks and oauth.
+                    // Plain HTTP by default (a reverse proxy terminates TLS); TLS only when TA_USE_TLS is set.
+                    options.ListenAnyIP(Server.ListenPort, listenOptions =>
                     {
-                        var certificate = Server.GetApiCertificate();
-                        if (certificate != null)
+                        if (Server.UseTls && Server.TlsCertificate != null)
                         {
-                            listenOptions.UseHttps(certificate);
+                            listenOptions.UseHttps(Server.TlsCertificate);
                         }
                     });
                 });
