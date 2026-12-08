@@ -97,6 +97,53 @@ namespace TournamentAssistantServer
             return new FileService(store, local, s3);
         }
 
+        // -- Maintenance entry points, run from the CLI (see Entry.Main) instead of on startup -- //
+
+        // Moves everything stored on disk into the configured S3 bucket. Local files always; the Postgres
+        // replay archive too when includeReplays is set. Does nothing destructive if S3 isn't configured.
+        public async Task RunFileMigration(bool includeReplays)
+        {
+            Directory.CreateDirectory("files");
+
+            FileService = CreateFileService();
+            Logger.Info("Migrating local files into object storage...");
+            await FileService.MigrateLocalFiles();
+            Logger.Success("Local file migration complete");
+
+            if (includeReplays)
+            {
+                ReplayStorage = new ReplayStorage(Config.ReplayDatabaseUrl, FileService);
+                Logger.Info("Migrating Postgres replays into object storage...");
+                await ReplayStorage.MigrateToObjectStorage();
+                Logger.Success("Replay migration complete");
+            }
+        }
+
+        // Points every (non-archived) tournament in the database at one server address/port. Used after the
+        // move to a single port so existing tournaments advertise the new endpoint (e.g. 443) to clients.
+        public void SetTournamentServer(string address, int port, int websocketPort, string name)
+        {
+            Directory.CreateDirectory("files");
+
+            using var db = new Database.Contexts.TournamentDatabaseContext();
+            db.Database.EnsureCreated();
+
+            var tournaments = db.Tournaments.AsEnumerable().Where(x => !x.Old).ToList();
+            foreach (var tournament in tournaments)
+            {
+                tournament.ServerAddress = address;
+                tournament.ServerPort = port.ToString();
+                tournament.ServerWebsocketPort = websocketPort.ToString();
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    tournament.ServerName = name;
+                }
+            }
+
+            db.SaveChanges();
+            Logger.Success($"Updated {tournaments.Count} tournament(s) to {address} (port {port}, websocket port {websocketPort})");
+        }
+
         public void RegisterHandlerService(PacketService.PacketService packetService)
         {
             server.PacketReceived += packetService.ParseMessage;
@@ -125,12 +172,8 @@ namespace TournamentAssistantServer
             Scheduler = new Scheduler(StateManager, DatabaseService, ReplayStorage, ReplayUploads, SaberUploads);
             Scheduler.Start();
 
-            // Files kept by older versions move to the bucket in the background, the server doesn't have to wait for it
-            _ = Task.Run(async () =>
-            {
-                await FileService.MigrateLocalFiles();
-                await ReplayStorage.MigrateToObjectStorage();
-            });
+            // Moving old local files and Postgres replays into the bucket is no longer done on startup. Run it
+            // deliberately with scripts/migrate-files-to-s3.ps1 (the server's --migrate-files / --migrate-replays modes)
 
             // Set up Authorization Manager. Keys are non-expiring RSA keys, not X509 certs
             AuthorizationService = new AuthorizationService(DatabaseService, Config.ServerSigningKey, Config.BeatKhanaPublicKey, Config.PluginPublicKey, Config.MockPublicKey);
