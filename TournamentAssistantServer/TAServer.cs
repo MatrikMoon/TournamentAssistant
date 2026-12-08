@@ -99,9 +99,9 @@ namespace TournamentAssistantServer
 
         // -- Maintenance entry points, run from the CLI (see Entry.Main) instead of on startup -- //
 
-        // Moves everything stored on disk into the configured S3 bucket. Local files always; the Postgres
-        // replay archive too when includeReplays is set. Does nothing destructive if S3 isn't configured.
-        public async Task RunFileMigration(bool includeReplays)
+        // Moves local files (images, sabers, replays) into the configured S3 bucket. Does nothing destructive
+        // if S3 isn't configured.
+        public async Task RunFileMigration()
         {
             Directory.CreateDirectory("files");
 
@@ -109,14 +109,20 @@ namespace TournamentAssistantServer
             Logger.Info("Migrating local files into object storage...");
             await FileService.MigrateLocalFiles();
             Logger.Success("Local file migration complete");
+        }
 
-            if (includeReplays)
-            {
-                ReplayStorage = new ReplayStorage(Config.ReplayDatabaseUrl, FileService);
-                Logger.Info("Migrating Postgres replays into object storage...");
-                await ReplayStorage.MigrateToObjectStorage();
-                Logger.Success("Replay migration complete");
-            }
+        // One-time import of an old Postgres replay database into the SQLite metadata database and the bucket.
+        // The Postgres URL is passed on the command line, not read from configuration.
+        public async Task ImportReplaysFromPostgres(string postgresUrl)
+        {
+            Directory.CreateDirectory("files");
+
+            DatabaseService = new DatabaseService();
+            FileService = CreateFileService();
+            ReplayStorage = new ReplayStorage(DatabaseService, FileService);
+            Logger.Info("Importing replays from Postgres into the SQLite metadata database and object storage...");
+            await ReplayStorage.ImportFromPostgres(postgresUrl);
+            Logger.Success("Replay import complete");
         }
 
         // Points every (non-archived) tournament in the database at one server address/port. Used after the
@@ -166,8 +172,9 @@ namespace TournamentAssistantServer
             FileService = CreateFileService();
             SaberUploads = new SaberUploads();
 
-            // Set up replay storage, and the jobs that hide inactive tournaments and remove old replays
-            ReplayStorage = new ReplayStorage(Config.ReplayDatabaseUrl, FileService);
+            // Set up replay storage (SQLite metadata + object storage), and the jobs that hide inactive
+            // tournaments and remove old replays
+            ReplayStorage = new ReplayStorage(DatabaseService, FileService);
             ReplayUploads = new ReplayUploads();
             Scheduler = new Scheduler(StateManager, DatabaseService, ReplayStorage, ReplayUploads, SaberUploads);
             Scheduler.Start();

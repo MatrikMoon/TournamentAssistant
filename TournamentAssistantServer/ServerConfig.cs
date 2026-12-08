@@ -38,9 +38,6 @@ namespace TournamentAssistantServer
         // https://server.ta.example.com . Defaults to https://{Address} .
         public string PublicBaseUrl { get; private set; }
 
-        // Replays aren't stored when this is empty
-        public string ReplayDatabaseUrl { get; private set; }
-
         // File storage settings (S3). Without an access key, files stay on local disk under files/FileServerContent
         public string S3Endpoint { get; private set; }
         public string S3Bucket { get; private set; }
@@ -91,8 +88,6 @@ namespace TournamentAssistantServer
 
             BotToken = Secret("TA_BOT_TOKEN", "botToken");
             if (string.IsNullOrWhiteSpace(BotToken)) BotToken = botTokenArg;
-
-            ReplayDatabaseUrl = Secret("TA_REPLAY_DATABASE_URL", "replayDatabaseUrl");
 
             S3Endpoint = FirstNonEmpty(Setting("TA_S3_ENDPOINT", "s3Endpoint"), DefaultS3Endpoint).TrimEnd('/');
             S3Bucket = FirstNonEmpty(Setting("TA_S3_BUCKET", "s3Bucket"), DefaultS3Bucket);

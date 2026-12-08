@@ -43,11 +43,17 @@ namespace TournamentAssistantServer
                 switch (args[0])
                 {
                     case "--migrate-files":
-                        server.RunFileMigration(includeReplays: false).GetAwaiter().GetResult();
+                        server.RunFileMigration().GetAwaiter().GetResult();
                         return 0;
 
                     case "--migrate-replays":
-                        server.RunFileMigration(includeReplays: true).GetAwaiter().GetResult();
+                        if (args.Length < 2)
+                        {
+                            Console.WriteLine("Usage: --migrate-replays <postgres-url>");
+                            Console.WriteLine("Imports an old Postgres replay database into the SQLite metadata database and the bucket.");
+                            return 1;
+                        }
+                        server.ImportReplaysFromPostgres(args[1]).GetAwaiter().GetResult();
                         return 0;
 
                     case "--set-tournament-server":
@@ -77,7 +83,7 @@ namespace TournamentAssistantServer
 
                     default:
                         Console.WriteLine($"Unknown maintenance mode: {args[0]}");
-                        Console.WriteLine("Available: --migrate-files, --migrate-replays, --set-tournament-server <address> <port> [websocketPort] [serverName]");
+                        Console.WriteLine("Available: --migrate-files, --migrate-replays <postgres-url>, --set-tournament-server <address> <port> [websocketPort] [serverName]");
                         return 1;
                 }
             }
