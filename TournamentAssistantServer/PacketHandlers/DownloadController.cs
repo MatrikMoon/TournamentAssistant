@@ -1,11 +1,10 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Filters;
-using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using TournamentAssistantServer.ASP.Attributes;
 using TournamentAssistantServer.Downloads;
 using TournamentAssistantServer.PacketService.Attributes;
 using TournamentAssistantShared;
@@ -109,25 +108,6 @@ namespace TournamentAssistantServer.PacketHandlers
 
             if (download.File.Size > 0) Response.ContentLength = download.File.Size;
             return File(contents, download.File.ContentType, download.Name);
-        }
-
-        // Checked before the body is read, so nothing is received from anyone without the key
-        [AttributeUsage(AttributeTargets.Method)]
-        private class RequireUploadKey : Attribute, IAuthorizationFilter
-        {
-            public void OnAuthorization(AuthorizationFilterContext context)
-            {
-                var downloads = context.HttpContext.RequestServices.GetRequiredService<DownloadService>();
-
-                if (!downloads.UploadsEnabled)
-                {
-                    context.Result = new ObjectResult("Uploads are disabled, set TA_DOWNLOADS_UPLOAD_KEY to allow them") { StatusCode = StatusCodes.Status503ServiceUnavailable };
-                }
-                else if (!downloads.IsUploadKey(context.HttpContext.Request.Headers[DownloadService.UploadKeyHeader]))
-                {
-                    context.Result = new UnauthorizedResult();
-                }
-            }
         }
     }
 }
