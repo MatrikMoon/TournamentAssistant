@@ -151,3 +151,20 @@ For example, to convert a BeatLeader replay with an HSV config and its map:
 ```
 dotnet run --project TARF -- encode replay.bsor -hsv EJ.json -downloadMap true
 ```
+
+## Live stream simulator
+
+```
+python3 TARF/tarf_live.py <recording.tarf> [<recording.tarf> ...] [options]
+    --host <host>             Defaults to localhost.
+    --port <port>             Defaults to 1520.
+    --player-id <id>          Serve a single recording at this player id instead of its own.
+    --wait <seconds>          Delay before the streams start. Defaults to 3.
+    --speed <n>               Playback speed. Defaults to 1.
+    --jitter <ms>             Random extra delay per chunk. Chunks are never reordered.
+    --note-delay <seconds>    How long after a cut it is sent, once its swing is scored. Defaults to 0.3.
+    --saber-url <url>         Share this saber file instead of the recording's own.
+    --no-saber                Share no saber.
+    --loop                    Start the streams again after they end.
+    --loop-gap <seconds>      Time between loops. Defaults to 5.
+```
