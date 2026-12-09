@@ -22,7 +22,7 @@ namespace TournamentAssistantShared.Sabers
         public const string ReplayUrlField = "sabers_url";
 
         // The id of the ReplayStreamStart.replay_extensions entry that carries the shared saber reference during
-        // live replay streaming. Viewers that don't know the id ignore it, matching the ScoreSaber Ludus pattern.
+        // live replay streaming. Viewers that don't know the id ignore it.
         public const string LiveExtensionId = "ta:saber";
 
         public static readonly string[] Extensions = { ".saber", ".whacker", ".qsaber" };

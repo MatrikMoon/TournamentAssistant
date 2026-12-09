@@ -191,8 +191,8 @@ namespace TournamentAssistant.Behaviors
             return packet;
         }
 
-        // ScoreSaber/Ludus replay metadata uses odd difficulty ratings rather than
-        // Beat Saber's zero-based enum: Easy=1, Normal=3, Hard=5, Expert=7, ExpertPlus=9.
+        // Replay metadata uses odd difficulty ratings rather than Beat Saber's
+        // zero-based enum: Easy=1, Normal=3, Hard=5, Expert=7, ExpertPlus=9.
         private static int ReplayDifficulty(int difficulty) =>
             difficulty >= 0 && difficulty <= 4 ? difficulty * 2 + 1 : difficulty;
 

@@ -283,7 +283,7 @@ namespace TA::ReplayStreaming {
         encodeColor(eventScratch, leftColor); message(metadata, 18, eventScratch);
         encodeColor(eventScratch, rightColor); message(metadata, 19, eventScratch);
         Bytes start; integer(start, 1, 1); message(start, 2, player); message(start, 3, beatmap); integer(start, 9, nowMs()); string(start, 11, id()); message(start, 13, metadata);
-        appendExtension(start, "scoresaber.play-settings", playSettings(setup, leftColor, rightColor, jumpDistance, environment));
+        appendExtension(start, "ta.play-settings", playSettings(setup, leftColor, rightColor, jumpDistance, environment));
         auto hsv = hsvProfile();
         if (!hsv.empty()) appendExtension(start, "ta.hsv-profile", hsv);
         // If the player shares sabers, the upload was kicked off when the song loaded; send the reference so the
