@@ -64,6 +64,7 @@ namespace TournamentAssistantServer.Utilities
             var body = pem
                 .Replace($"-----BEGIN {label}-----", "")
                 .Replace($"-----END {label}-----", "")
+                .Replace("\\n", "")
                 .Replace("\r", "")
                 .Replace("\n", "")
                 .Trim();
