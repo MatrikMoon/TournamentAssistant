@@ -46,6 +46,9 @@ namespace TournamentAssistantServer
         public string S3SecretKey { get; private set; }
         public bool S3Configured => !string.IsNullOrWhiteSpace(S3AccessKey) && !string.IsNullOrWhiteSpace(S3SecretKey);
 
+        // The shared secret the build pipeline uploads downloads with. Uploads are off without one
+        public string DownloadsUploadKey { get; private set; }
+
         // Discord OAuth (optional). Served from {PublicBaseUrl}/oauth on the one port.
         public string OAuthClientId { get; private set; }
         public string OAuthClientSecret { get; private set; }
@@ -94,6 +97,12 @@ namespace TournamentAssistantServer
             S3Region = FirstNonEmpty(Setting("TA_S3_REGION", "s3Region"), DefaultS3Region);
             S3AccessKey = Secret("TA_S3_ACCESS_KEY", "s3AccessKey");
             S3SecretKey = Secret("TA_S3_SECRET_KEY", "s3SecretKey");
+
+            DownloadsUploadKey = Secret("TA_DOWNLOADS_UPLOAD_KEY", null);
+            if (DownloadsUploadKey.Length > 0 && DownloadsUploadKey.Length < 32)
+            {
+                Logger.Warning("TA_DOWNLOADS_UPLOAD_KEY is shorter than 32 characters, use a long random key");
+            }
 
             OAuthClientId = Secret("TA_DISCORD_CLIENT_ID", "discordClientId");
             OAuthClientSecret = Secret("TA_DISCORD_CLIENT_SECRET", "discordClientSecret");

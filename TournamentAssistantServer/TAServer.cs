@@ -16,6 +16,7 @@ using System.Security.Cryptography.X509Certificates;
 using TournamentAssistantShared.Models.Replay;
 using TournamentAssistantServer.Models;
 using TournamentAssistantServer.Webhooks;
+using TournamentAssistantServer.Downloads;
 using TournamentAssistantServer.FileStorage;
 using TournamentAssistantServer.Replays;
 
@@ -49,6 +50,7 @@ namespace TournamentAssistantServer
         private ReplayUploads ReplayUploads { get; set; }
         private FileService FileService { get; set; }
         private SaberUploads SaberUploads { get; set; }
+        private DownloadService DownloadService { get; set; }
         private Scheduler Scheduler { get; set; }
 
         private ServerConfig Config { get; set; }
@@ -171,6 +173,7 @@ namespace TournamentAssistantServer
             // Set up file storage: images, custom sabers and replays
             FileService = CreateFileService();
             SaberUploads = new SaberUploads();
+            DownloadService = new DownloadService(FileService, Config.DownloadsUploadKey);
 
             // Set up replay storage (SQLite metadata + object storage), and the jobs that hide inactive
             // tournaments and remove old replays
@@ -228,7 +231,8 @@ namespace TournamentAssistantServer
                 .AddSingleton(ReplayStorage)
                 .AddSingleton(ReplayUploads)
                 .AddSingleton(FileService)
-                .AddSingleton(SaberUploads);
+                .AddSingleton(SaberUploads)
+                .AddSingleton(DownloadService);
 
             if (QualifierBot != null)
             {

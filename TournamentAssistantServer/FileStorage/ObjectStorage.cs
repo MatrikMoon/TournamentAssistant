@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace TournamentAssistantServer.FileStorage
 {
-    // Where file contents live. Keys look like "images/<guid>", "sabers/<guid>.saber" or "replays/<tournament>/<guid>.tarf"
+    // Where file contents live. Keys look like "images/<guid>", "sabers/<guid>.saber", "replays/<tournament>/<guid>.tarf" or "downloads/<category>/<name>"
     public interface IObjectStorage
     {
         // Shown in logs, like "s3://tournamentassistant at https://api.s3.beatkhana.com"
@@ -21,6 +21,7 @@ namespace TournamentAssistantServer.FileStorage
         Task<Stream> Open(string key);
         // -1 when the object doesn't exist
         Task<long> Size(string key);
+        Task Copy(string sourceKey, string targetKey);
         Task Delete(string key);
     }
 
@@ -104,6 +105,17 @@ namespace TournamentAssistantServer.FileStorage
             }
         }
 
+        public async Task Copy(string sourceKey, string targetKey)
+        {
+            await _client.CopyObjectAsync(new CopyObjectRequest
+            {
+                SourceBucket = _bucket,
+                SourceKey = sourceKey,
+                DestinationBucket = _bucket,
+                DestinationKey = targetKey,
+            });
+        }
+
         public async Task Delete(string key)
         {
             await _client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = _bucket, Key = key });
@@ -160,6 +172,14 @@ namespace TournamentAssistantServer.FileStorage
         {
             var path = PathFor(key);
             return Task.FromResult(File.Exists(path) ? new FileInfo(path).Length : -1);
+        }
+
+        public Task Copy(string sourceKey, string targetKey)
+        {
+            var target = PathFor(targetKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            File.Copy(PathFor(sourceKey), target, true);
+            return Task.CompletedTask;
         }
 
         public Task Delete(string key)

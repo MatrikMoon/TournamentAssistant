@@ -11,6 +11,7 @@ namespace TournamentAssistantServer.FileStorage
         public const string Image = "image";
         public const string Saber = "saber";
         public const string Replay = "replay";
+        public const string Download = "download";
     }
 
     public static class StorageNames
@@ -35,10 +36,10 @@ namespace TournamentAssistantServer.FileStorage
         public long CreatedAt { get; set; }
     }
 
-    // The database of every file the server keeps: images, custom sabers and replays. Only the details live here, the contents are in object storage
+    // The database of every file the server keeps: images, custom sabers, replays and downloads. Only the details live here, the contents are in object storage
     public class FileStore
     {
-        private const string Columns = "guid, kind, storage, storage_key, file_name, content_type, size, sha256, uploaded_by, created_at";
+        internal const string Columns = "guid, kind, storage, storage_key, file_name, content_type, size, sha256, uploaded_by, created_at";
 
         // Applied in order, each one exactly once. New changes go at the end
         private static readonly string[] Migrations =
@@ -57,6 +58,16 @@ namespace TournamentAssistantServer.FileStorage
             );
             CREATE INDEX files_kind_sha256 ON files (kind, sha256);
             CREATE INDEX files_storage ON files (storage);",
+
+            // Every version of every download, the file itself is the files row with the same guid
+            @"CREATE TABLE downloads (
+                guid TEXT NOT NULL PRIMARY KEY,
+                category TEXT NOT NULL,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                latest INTEGER NOT NULL
+            );
+            CREATE INDEX downloads_name ON downloads (category, name);",
         };
 
         private readonly string _connectionString;
@@ -131,7 +142,7 @@ namespace TournamentAssistantServer.FileStorage
             return command.ExecuteNonQuery() > 0;
         }
 
-        private static List<FileRecord> ReadAll(SqliteCommand command)
+        internal static List<FileRecord> ReadAll(SqliteCommand command)
         {
             var records = new List<FileRecord>();
             using var reader = command.ExecuteReader();
@@ -139,7 +150,7 @@ namespace TournamentAssistantServer.FileStorage
             return records;
         }
 
-        private static FileRecord Read(SqliteDataReader reader) => new FileRecord
+        internal static FileRecord Read(SqliteDataReader reader) => new FileRecord
         {
             Guid = reader.GetString(0),
             Kind = reader.GetString(1),
@@ -153,7 +164,7 @@ namespace TournamentAssistantServer.FileStorage
             CreatedAt = reader.GetInt64(9),
         };
 
-        private SqliteConnection Open()
+        internal SqliteConnection Open()
         {
             var connection = new SqliteConnection(_connectionString);
             connection.Open();

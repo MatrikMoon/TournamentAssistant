@@ -46,6 +46,7 @@ TA_S3_BUCKET=tournamentassistant
 TA_S3_REGION=us-east-1
 TA_S3_ACCESS_KEY=
 TA_S3_SECRET_KEY=
+TA_DOWNLOADS_UPLOAD_KEY=     # the key the build pipeline uploads downloads with, see Downloads below
 ```
 
 ### Keys do not expire
@@ -205,6 +206,27 @@ docker compose -f compose.yml restart tournament-assistant-server
 
 Both scripts run the server's one-shot maintenance modes (`--migrate-files`, `--migrate-replays`, `--set-tournament-server`) in a throwaway container that shares the live `.env` and `deployment/files` volume.
 
+## Downloads
+
+The server hosts the files TA offers for download (the PC and Quest mods, developer tools and the UI), in four categories: `pc-mods`, `standalone-mods`, `developer-tools` and `ui`. They are stored in the bucket like everything else, under `downloads/<category>/<name>`.
+
+```text
+GET  /downloads                              every download, its latest version and its history, as JSON
+GET  /downloads/<category>/<name>            the latest version
+GET  /downloads/<category>/<name>/<id>       one specific version
+POST /downloads/<category>                   upload a new version (multipart: file, and optionally name and version)
+```
+
+Uploading needs the `X-Upload-Key` header set to `TA_DOWNLOADS_UPLOAD_KEY`; without that setting uploads are refused. Any file type can be uploaded. A file is stored under its own name unless `name` is given. Uploading under a name that already exists makes the upload the latest version, and the previous one is renamed to `downloads/<category>/history/<name>-<version>-<time>.<ext>` and stays downloadable by its id. Uploading the same file and version as the latest changes nothing.
+
+```bash
+curl --fail -H "X-Upload-Key: $TA_DOWNLOADS_UPLOAD_KEY" \
+  -F "file=@TournamentAssistant.dll" -F "version=1.6.0" \
+  https://server.ta.example.com/downloads/pc-mods
+```
+
+Uploads can be up to 1 GB. Nginx accepts only 1 MB request bodies by default, so raise `client_max_body_size` on the proxy (for example `client_max_body_size 1g;`, or in Nginx Proxy Manager's advanced settings).
+
 ## Custom sabers from a URL
 
 Shared sabers are named by their content (a guid made from the file's SHA-256), so the same saber is only stored once, and anyone can download one with `GET /api/sabers/<guid>`.
@@ -247,6 +269,7 @@ wss://server.ta.example.com/                         (game clients, website)
 wss://server.ta.example.com/live/u/PLATFORM_ID       (live replay viewers)
 https://server.ta.example.com/api/file/FILE_ID
 https://server.ta.example.com/api/sabers/GUID
+https://server.ta.example.com/downloads
 https://server.ta.example.com/swagger/index.html
 ```
 

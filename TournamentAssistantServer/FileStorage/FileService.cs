@@ -8,7 +8,7 @@ using TournamentAssistantShared.Sabers;
 
 namespace TournamentAssistantServer.FileStorage
 {
-    // Stores the server's files (tournament images, custom sabers, replays) in the S3 bucket, or on disk when no bucket is configured,
+    // Stores the server's files (tournament images, custom sabers, replays, downloads) in the S3 bucket, or on disk when no bucket is configured,
     // and keeps track of them in the file database
     public class FileService
     {
@@ -48,10 +48,23 @@ namespace TournamentAssistantServer.FileStorage
         public static string SaberKey(string guid, string fileName) => $"sabers/{guid}{Path.GetExtension(fileName).ToLowerInvariant()}";
         public static string ReplayKey(string tournamentId, string guid) => $"replays/{tournamentId}/{guid}.tarf";
 
+        public static string DownloadKey(string category, string name) => $"downloads/{category}/{name}";
+        public static string DownloadHistoryKey(string category, string historyName) => $"downloads/{category}/history/{historyName}";
+
         public async Task<FileRecord> Save(string kind, string guid, string key, string fileName, string contentType, byte[] data, string uploadedBy)
         {
             await Primary.Put(key, data, contentType);
+            return Register(kind, guid, key, fileName, contentType, data.Length, SaberGuid.Sha256Hex(data), uploadedBy);
+        }
 
+        public async Task<FileRecord> SaveFile(string kind, string guid, string key, string fileName, string contentType, string path, string sha256, string uploadedBy)
+        {
+            await Primary.PutFile(key, path, contentType);
+            return Register(kind, guid, key, fileName, contentType, new FileInfo(path).Length, sha256, uploadedBy);
+        }
+
+        private FileRecord Register(string kind, string guid, string key, string fileName, string contentType, long size, string sha256, string uploadedBy)
+        {
             var record = new FileRecord
             {
                 Guid = guid,
@@ -60,8 +73,8 @@ namespace TournamentAssistantServer.FileStorage
                 StorageKey = key,
                 FileName = fileName,
                 ContentType = contentType,
-                Size = data.Length,
-                Sha256 = SaberGuid.Sha256Hex(data),
+                Size = size,
+                Sha256 = sha256,
                 UploadedBy = uploadedBy ?? "",
                 CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
