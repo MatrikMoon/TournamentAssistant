@@ -13,12 +13,22 @@ on:
     branches: [master, main]
     paths: *quest-paths
   workflow_dispatch:
+  workflow_call: # From release.yml.
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        default: ""
+      versions:
+        description: Versions to write in before building (release dry runs), as JSON like versions.json
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: build-quest-${{ inputs.ref || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -32,6 +42,16 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Write release versions
+        if: ${{ inputs.versions }}
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: node .github/scripts/versions.mjs stamp --set "$VERSIONS"
 
       # qpm.json does not pin an NDK (workspace.ndk), so install one explicitly. r27c (clang 18) is a
       # choice made for CI, not taken from the project: align it with the NDK used for local builds.

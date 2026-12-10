@@ -1,0 +1,140 @@
+name: Release
+
+# Run from the Actions tab with a version, e.g. 1.6.1. The pieces (plugin, server, UI) whose files changed since
+# the last v* tag get that version; the rest keep theirs. The new versions are written into the code, committed
+# and tagged v<version>, and everything is built from that commit. See .github/scripts/versions.mjs for how
+# changes map to pieces and where each version lives; versions.json holds the current ones.
+#
+# A dry run shows the plan and builds with the new versions, but commits and tags nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for this release, e.g. 1.6.1"
+        required: true
+      components:
+        description: "Pieces to bump: auto (whatever changed since the last release), or a list such as plugin,ui"
+        default: auto
+      since:
+        description: "Compare with this commit or tag instead of the last v* tag (optional)"
+        default: ""
+      dry-run:
+        description: "Dry run: show the plan and build, but don't commit or tag"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Plan, commit and tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      ref: ${{ steps.build.outputs.ref }}
+      versions: ${{ steps.build.outputs.versions }}
+    steps:
+      - name: Check the branch
+        if: ${{ !inputs.dry-run && github.ref_name != github.event.repository.default_branch }}
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          echo "::error::Releases are made from $DEFAULT_BRANCH, not $GITHUB_REF_NAME. A dry run works on any branch."
+          exit 1
+
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # History and tags, to compare with the last release.
+          submodules: true # TournamentAssistantClient declares the websocket client's version.
+
+      - name: Work out what changed
+        id: plan
+        env:
+          VERSION: ${{ inputs.version }}
+          COMPONENTS: ${{ inputs.components }}
+          SINCE: ${{ inputs.since }}
+        run: >
+          node .github/scripts/versions.mjs plan --version "$VERSION" --components "$COMPONENTS" --since "$SINCE"
+          --summary "$GITHUB_STEP_SUMMARY" --output "$GITHUB_OUTPUT"
+
+      - name: Write the new versions
+        env:
+          VERSIONS: ${{ steps.plan.outputs.versions }}
+        run: |
+          node .github/scripts/versions.mjs stamp --set "$VERSIONS"
+          git diff --stat
+
+      - name: Commit and tag
+        if: ${{ !inputs.dry-run }}
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          BUMPED: ${{ steps.plan.outputs.bumped }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "chore(release): $TAG" --message "Bumped: ${BUMPED:-nothing (websocket client version synced)}"
+          git tag --annotate "$TAG" --message "Release $TAG"
+          git push --atomic origin "HEAD:$GITHUB_REF" "refs/tags/$TAG"
+
+      - name: Choose what to build
+        id: build
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          VERSIONS: ${{ steps.plan.outputs.versions }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            # Nothing was pushed, so the builds check out the starting commit and write the versions in themselves.
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "versions=$VERSIONS" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "versions=" >> "$GITHUB_OUTPUT"
+          fi
+
+  plugin:
+    name: Plugin
+    needs: prepare
+    uses: ./.github/workflows/build-plugin.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      versions: ${{ needs.prepare.outputs.versions }}
+
+  quest:
+    name: Quest
+    needs: prepare
+    uses: ./.github/workflows/build-quest.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      versions: ${{ needs.prepare.outputs.versions }}
+
+  server:
+    name: Server
+    needs: prepare
+    uses: ./.github/workflows/build-server.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      versions: ${{ needs.prepare.outputs.versions }}
+
+  ui:
+    name: UI
+    needs: prepare
+    uses: ./.github/workflows/build-ui.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      versions: ${{ needs.prepare.outputs.versions }}
+
+  mockclient:
+    name: MockClient
+    needs: prepare
+    uses: ./.github/workflows/build-mockclient.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      versions: ${{ needs.prepare.outputs.versions }}

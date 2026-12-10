@@ -1,0 +1,6 @@
+{
+  "$comment": "The released version of each piece. Edit it, then run `node .github/scripts/versions.mjs stamp` to write it into the code; or let the Release workflow do both. The websocket client's version comes from the TournamentAssistantClient submodule.",
+  "plugin": "1.6.0",
+  "server": "1.6.0",
+  "ui": "1.6.0"
+}

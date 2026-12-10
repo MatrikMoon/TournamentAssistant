@@ -22,12 +22,22 @@ on:
     branches: [master, main]
     paths: *dotnet-paths
   workflow_dispatch:
+  workflow_call: # From release.yml.
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        default: ""
+      versions:
+        description: Versions to write in before building (release dry runs), as JSON like versions.json
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: build-server-${{ inputs.ref || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -43,7 +53,16 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref }}
           submodules: true
+
+      - name: Write release versions
+        if: ${{ inputs.versions }}
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: node .github/scripts/versions.mjs stamp --set "$VERSIONS"
 
       - name: Publish server (Linux profile)
         run: >
@@ -73,7 +92,16 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref }}
           submodules: true
+
+      - name: Write release versions
+        if: ${{ inputs.versions }}
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: node .github/scripts/versions.mjs stamp --set "$VERSIONS"
 
       - name: Publish server (Windows profile)
         run: >
@@ -111,7 +139,16 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref }}
           submodules: true
+
+      - name: Write release versions
+        if: ${{ inputs.versions }}
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          VERSIONS: ${{ inputs.versions }}
+        run: node .github/scripts/versions.mjs stamp --set "$VERSIONS"
 
       - name: Build image
         run: docker build --file TournamentAssistantServer/Dockerfile --tag tournament-assistant-server:ci .
