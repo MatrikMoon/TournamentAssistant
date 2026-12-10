@@ -328,7 +328,11 @@ namespace TournamentAssistant.UI.FlowCoordinators
         }
 
         // level is already loaded here, no need to load it again (main thread only)
+#if BS_1_39_1_OR_NEWER
+        private void SongSelection_SongSelected(BeatmapLevel loadedLevel)
+#else
         private void SongSelection_SongSelected(IBeatmapLevel loadedLevel)
+#endif
         {
             if (Match == null)
             {
@@ -346,7 +350,11 @@ namespace TournamentAssistant.UI.FlowCoordinators
                         _songDetail.DisableCharacteristicControl = true;
                         _songDetail.DisableDifficultyControl = true;
                         _songDetail.DisablePlayButton = true;
+#if BS_1_39_1_OR_NEWER
+                        _songDetail.SetSelectedSong(Match.SelectedMap);
+#else
                         _songDetail.SetSelectedSong(loadedLevel, Match.SelectedMap);
+#endif
                     }, immediately: true);
                 }
                 else
@@ -354,7 +362,11 @@ namespace TournamentAssistant.UI.FlowCoordinators
                     _songDetail.DisableCharacteristicControl = true;
                     _songDetail.DisableDifficultyControl = true;
                     _songDetail.DisablePlayButton = true;
+#if BS_1_39_1_OR_NEWER
+                    _songDetail.SetSelectedSong(Match.SelectedMap);
+#else
                     _songDetail.SetSelectedSong(loadedLevel, Match.SelectedMap);
+#endif
                 }
             }
             catch (Exception e)
@@ -452,7 +464,11 @@ namespace TournamentAssistant.UI.FlowCoordinators
             }
         }
 
+#if BS_1_39_1_OR_NEWER
+        protected async Task LoadedSong(BeatmapLevel level)
+#else
         protected async Task LoadedSong(IBeatmapLevel level)
+#endif
         {
             if (Plugin.IsInMenu())
             {
@@ -478,9 +494,13 @@ namespace TournamentAssistant.UI.FlowCoordinators
             }
         }
 
+#if BS_1_39_1_OR_NEWER
+        protected async Task PlaySong(BeatmapKey desiredKey,
+#else
         protected async Task PlaySong(IPreviewBeatmapLevel desiredLevel,
             BeatmapCharacteristicSO desiredCharacteristic,
             BeatmapDifficulty desiredDifficulty,
+#endif
             GameplayModifiers gameplayModifiers,
             PlayerSpecificSettings playerSpecificSettings,
             OverrideEnvironmentSettings overrideEnvironmentSettings,
@@ -513,7 +533,11 @@ namespace TournamentAssistant.UI.FlowCoordinators
                     DismissViewController(topViewController, immediately: true);
                 }
 
+#if BS_1_39_1_OR_NEWER
+                SongUtils.PlaySong(desiredKey, overrideEnvironmentSettings, colorScheme, false, gameplayModifiers, playerSpecificSettings, SongFinished);
+#else
                 SongUtils.PlaySong(desiredLevel, desiredCharacteristic, desiredDifficulty, overrideEnvironmentSettings, colorScheme, gameplayModifiers, playerSpecificSettings, SongFinished);
+#endif
             });
         }
 
@@ -523,10 +547,18 @@ namespace TournamentAssistant.UI.FlowCoordinators
             Behaviors.ReplayStreamer.Complete(results);
             Behaviors.ReplayRecorder.Complete(results);
 
+#if BS_1_39_1_OR_NEWER
+            var map = standardLevelScenesTransitionSetupData.beatmapLevel;
+            var key = standardLevelScenesTransitionSetupData.beatmapKey;
+            var transformedMap = standardLevelScenesTransitionSetupData.transformedBeatmapData;
+            var localPlayer = _playerDataModel.playerData;
+            var localResults = localPlayer.GetOrCreatePlayerLevelStatsData(map.levelID, key.difficulty, key.beatmapCharacteristic);
+#else
             var map = standardLevelScenesTransitionSetupData.difficultyBeatmap;
             var transformedMap = standardLevelScenesTransitionSetupData.transformedBeatmapData;
             var localPlayer = _playerDataModel.playerData;
             var localResults = localPlayer.GetPlayerLevelStatsData(map.level.levelID, map.difficulty, map.parentDifficultyBeatmapSet.beatmapCharacteristic);
+#endif
             var highScore = localResults.highScore < results.modifiedScore;
 
             // Compute max possible modified score given provided data
@@ -561,8 +593,13 @@ namespace TournamentAssistant.UI.FlowCoordinators
 
                 var characteristic = new Characteristic
                 {
+#if BS_1_39_1_OR_NEWER
+                    SerializedName = key.beatmapCharacteristic.serializedName,
+                    Difficulties = map.GetDifficulties(key.beatmapCharacteristic).Select(x => (int)x).ToArray()
+#else
                     SerializedName = map.parentDifficultyBeatmapSet.beatmapCharacteristic.serializedName,
                     Difficulties = map.parentDifficultyBeatmapSet.difficultyBeatmaps.Select(x => (int)x.difficulty).ToArray()
+#endif
                 };
 
                 var type = Push.SongFinished.CompletionType.Quit;
@@ -571,20 +608,35 @@ namespace TournamentAssistant.UI.FlowCoordinators
                 if (results.levelEndStateType == LevelCompletionResults.LevelEndStateType.Failed) type = Push.SongFinished.CompletionType.Failed;
                 if (results.levelEndAction == LevelCompletionResults.LevelEndAction.Quit) type = Push.SongFinished.CompletionType.Quit;
 
+#if BS_1_39_1_OR_NEWER
+                Client.SendSongFinished(Client.SelectedTournament, Match.Guid, player, map.levelID, (int)key.difficulty, characteristic, type, results.modifiedScore, results.missedCount, results.badCutsCount, results.goodCutsCount, results.endSongTime, maxPossibleModifiedScore, maxPossibleModifiedScore > 0 ? results.modifiedScore / (double)maxPossibleModifiedScore : 0);
+#else
                 Client.SendSongFinished(Client.SelectedTournament, Match.Guid, player, map.level.levelID, (int)map.difficulty, characteristic, type, results.modifiedScore, results.missedCount, results.badCutsCount, results.goodCutsCount, results.endSongTime, maxPossibleModifiedScore, maxPossibleModifiedScore > 0 ? results.modifiedScore / (double)maxPossibleModifiedScore : 0);
+#endif
 
                 if (results.levelEndStateType != LevelCompletionResults.LevelEndStateType.Incomplete)
                 {
                     _menuLightsManager.SetColorPreset(_scoreLights, true);
+#if BS_1_39_1_OR_NEWER
+                    _resultsViewController.Init(results, transformedMap, key, map, false, highScore);
+#else
                     _resultsViewController.Init(results, transformedMap, map, false, highScore);
+#endif
                     _resultsViewController.GetField<Button>("_restartButton").gameObject.SetActive(false);
+#if BS_1_39_1_OR_NEWER
+                    // TODO: the 1.39.1+ branches still hide the continue button here and never go back to waiting for the
+                    // coordinator below. That's the flow from before master's acde2657, not a game version difference
+                    _resultsViewController.GetField<Button>("_continueButton").gameObject.SetActive(false);
+#endif
                     _resultsViewController.continueButtonPressedEvent += ResultsViewController_continueButtonPressedEvent;
                     PresentViewController(_resultsViewController, immediately: true);
                 }
+#if !BS_1_39_1_OR_NEWER
                 else if (!Client.StateManager.GetMatches(Client.SelectedTournament).ContainsMatch(Match))
                 {
                     SwitchToWaitingForCoordinatorMode();
                 }
+#endif
             }
             else
             {

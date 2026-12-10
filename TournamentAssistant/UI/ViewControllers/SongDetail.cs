@@ -5,7 +5,7 @@ using BeatSaberMarkupLanguage.ViewControllers;
 using HMUI;
 using TournamentAssistantShared.Utilities;
 using IPA.Utilities.Async;
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
 using BGLib.Polyglot;
 using SelectedBeatmapLevel = BeatmapLevel;
 #else
@@ -29,7 +29,7 @@ namespace TournamentAssistant.UI.ViewControllers
 {
     internal class SongDetail : BSMLAutomaticViewController
     {
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
         public event Action<BeatmapKey> KeyChanged;
         public event Action<BeatmapKey, BeatmapLevel> PlayPressed;
         public event Action<BeatmapKey, BeatmapLevel> PracticePressed;
@@ -56,7 +56,7 @@ namespace TournamentAssistant.UI.ViewControllers
         }
 
         private SelectedBeatmapLevel _selectedLevel;
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
         private BeatmapKey? _selectedKey;
         private BeatmapDifficulty SelectedDifficulty => _selectedKey?.difficulty ?? BeatmapDifficulty.ExpertPlus;
         private BeatmapCharacteristicSO SelectedCharacteristic => _selectedKey?.beatmapCharacteristic;
@@ -149,7 +149,7 @@ namespace TournamentAssistant.UI.ViewControllers
         private void SetControlData(BeatmapCharacteristicSO selectedBeatmapCharacteristic)
         {
             _beatmapCharacteristics.Clear();
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             var characteristics = _selectedLevel.GetCharacteristics();
 #else
             var characteristics = _selectedLevel.beatmapLevelData.difficultyBeatmapSets.Select(x => x.beatmapCharacteristic);
@@ -178,7 +178,7 @@ namespace TournamentAssistant.UI.ViewControllers
             songNameText.text = level.songName;
             SetDuration(level.songDuration);
             bpmText.text = Mathf.RoundToInt(level.beatsPerMinute).ToString();
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             if (_selectedKey is not BeatmapKey key) return;
             var basicData = level.GetDifficultyBeatmapData(key.beatmapCharacteristic, key.difficulty);
             if (basicData == null) return;
@@ -215,7 +215,7 @@ namespace TournamentAssistant.UI.ViewControllers
                 durationText.text = "--";
                 return;
             }
-#if TA_MODERN_BEATMAPS
+#if BS_1_34_2_OR_NEWER
             var time = TimeSpan.FromSeconds(duration);
             durationText.text = time.ToString(time.Hours > 0 ? @"hh\:mm\:ss"
                 : time.Minutes > 0 ? @"mm\:ss" : @"ss");
@@ -236,13 +236,17 @@ namespace TournamentAssistant.UI.ViewControllers
 
         private void SetJumpInfo(float njs, float offset)
         {
+#if BS_1_40_8_OR_NEWER
+            if (njs <= 0) njs = BeatmapDifficultyMethods.NoteJumpMovementSpeed(SelectedDifficulty, 0f, false);
+#else
             if (njs <= 0) njs = BeatmapDifficultyMethods.NoteJumpMovementSpeed(SelectedDifficulty);
+#endif
             njsText.text = njs.ToString("0.0#");
             jumpDistanceText.text = _selectedLevel.beatsPerMinute > 0
                 ? SongUtils.GetJumpDistance(_selectedLevel.beatsPerMinute, njs, offset).ToString("0.0#") : "--";
         }
 
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
         private async void LoadBeatmapStats(BeatmapLevel level, BeatmapKey key, int version, CancellationToken token)
         {
             try
@@ -309,7 +313,7 @@ namespace TournamentAssistant.UI.ViewControllers
         }
 #endif
 
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
         public void SetSelectedSong(Map map)
         {
             var selectedLevel = SongUtils.GetLevelById(map.GameplayParameters.Beatmap.LevelId);
@@ -321,7 +325,7 @@ namespace TournamentAssistant.UI.ViewControllers
             cancellationToken?.Cancel();
             ++contentVersion;
             _availableDifficulties = Array.Empty<BeatmapDifficulty>();
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             _selectedKey = null;
 #else
             _selectedDifficultyBeatmap = null;
@@ -343,7 +347,7 @@ namespace TournamentAssistant.UI.ViewControllers
             }
             var characteristic = map.GameplayParameters.Beatmap.Characteristic?.SerializedName;
             var difficulty = (BeatmapDifficulty)map.GameplayParameters.Beatmap.Difficulty;
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             _selectedKey = SongUtils.GetClosestDifficultyPreferLower(selectedLevel, difficulty, characteristic);
 #else
             _selectedDifficultyBeatmap = SongUtils.GetClosestDifficultyPreferLower(selectedLevel, difficulty, characteristic);
@@ -362,7 +366,7 @@ namespace TournamentAssistant.UI.ViewControllers
 
             try
             {
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
                 var coverImage = await beatmapLevel.previewMediaData.GetCoverSpriteAsync();
 #else
                 var coverImage = await beatmapLevel.GetCoverImageAsync(token);
@@ -416,7 +420,7 @@ namespace TournamentAssistant.UI.ViewControllers
             }
 
             var characteristic = _beatmapCharacteristics[index];
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             _availableDifficulties = _selectedLevel.GetDifficulties(characteristic).OrderBy(x => x).ToArray();
             var closest = _selectedKey is BeatmapKey current && current.beatmapCharacteristic == characteristic
                 ? current : SongUtils.GetClosestDifficultyPreferLower(_selectedLevel,
@@ -431,7 +435,11 @@ namespace TournamentAssistant.UI.ViewControllers
             var desiredDifficulty = closest.difficulty;
 #endif
             _playerDataModel.playerData.SetLastSelectedBeatmapCharacteristic(characteristic);
+#if BS_1_40_8_OR_NEWER
+            var extraData = Collections.GetCustomLevelSongData(Collections.GetCustomLevelHash(_selectedLevel.levelID));
+#else
             var extraData = Collections.RetrieveExtraSongData(Collections.hashForLevelID(_selectedLevel.levelID));
+#endif
             var labels = _availableDifficulties.Select(difficulty =>
             {
                 var custom = extraData?._difficulties.FirstOrDefault(x => x._difficulty == difficulty &&
@@ -461,14 +469,14 @@ namespace TournamentAssistant.UI.ViewControllers
             if (_selectedLevel == null || index < 0 || index >= _availableDifficulties.Length) return;
             var characteristic = _playerDataModel.playerData.lastSelectedBeatmapCharacteristic;
             var difficulty = _availableDifficulties[index];
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             _selectedKey = new BeatmapKey(_selectedLevel.levelID, characteristic, difficulty);
 #else
             _selectedDifficultyBeatmap = _selectedLevel.beatmapLevelData.GetDifficultyBeatmap(characteristic, difficulty);
 #endif
             _playerDataModel.playerData.SetLastSelectedBeatmapDifficulty(difficulty);
             UpdateContent();
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             KeyChanged?.Invoke(_selectedKey.Value);
 #else
             DifficultyBeatmapChanged?.Invoke(_selectedDifficultyBeatmap);
@@ -478,7 +486,7 @@ namespace TournamentAssistant.UI.ViewControllers
         [UIAction("play-pressed")]
         public void PlayClicked()
         {
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             if (_selectedLevel != null && _selectedKey.HasValue) PlayPressed?.Invoke(_selectedKey.Value, _selectedLevel);
 #else
             if (_selectedDifficultyBeatmap != null) PlayPressed?.Invoke(_selectedLevel, SelectedCharacteristic, SelectedDifficulty);
@@ -488,7 +496,7 @@ namespace TournamentAssistant.UI.ViewControllers
         [UIAction("practice-pressed")]
         public void PracticeClicked()
         {
-#if TA_MODERN_BEATMAPS
+#if BS_1_39_1_OR_NEWER
             if (_selectedLevel != null && _selectedKey.HasValue) PracticePressed?.Invoke(_selectedKey.Value, _selectedLevel);
 #else
             if (_selectedDifficultyBeatmap != null) PracticePressed?.Invoke(_selectedLevel, SelectedCharacteristic, SelectedDifficulty);

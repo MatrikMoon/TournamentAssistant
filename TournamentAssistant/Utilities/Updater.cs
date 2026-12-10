@@ -42,7 +42,21 @@ namespace TournamentAssistant.Utilities
                 await DownloadWithProgress(updaterUrl, destinationPath, downloadProgressChanged);
                 Logger.Success("Successfully downloaded TA updater");
 
-                var arguments = $"/K \"\"{destinationPath}\" -plugin \"{beatSaberDirectory}\" -commandLine {Environment.CommandLine}\"";
+                // Tells TAUpdater which game version's plugin to download (TournamentAssistant_<version>.dll)
+#if BS_1_42_0_OR_NEWER
+                const string updaterPluginFlag = "-plugin1420";
+#elif BS_1_41_1_OR_NEWER
+                const string updaterPluginFlag = "-plugin1411";
+#elif BS_1_40_8_OR_NEWER
+                const string updaterPluginFlag = "-plugin1408";
+#elif BS_1_39_1_OR_NEWER
+                const string updaterPluginFlag = "-plugin1391";
+#elif BS_1_34_2_OR_NEWER
+                const string updaterPluginFlag = "-plugin134";
+#else
+                const string updaterPluginFlag = "-plugin";
+#endif
+                var arguments = $"/K \"\"{destinationPath}\" {updaterPluginFlag} \"{beatSaberDirectory}\" -commandLine {Environment.CommandLine}\"";
                 arguments = arguments.Replace("\\", "\\\\");
 
                 var startInfo = new ProcessStartInfo("cmd.exe")
