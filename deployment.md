@@ -141,17 +141,22 @@ pwsh ./scripts/build-deployment.ps1 \
   -CertificateMode Generate
 ```
 
-## PCVR builds from version branches
+## PCVR builds
 
-The supported targets are 1.29.1, 1.34.2, 1.39.1, 1.40.8, 1.41.1, and 1.42.0. The builder uses `master` for 1.29.1 and `ssl-tauri-discord-<version>` for the other targets. It prefers local branches and falls back to `origin` tracking refs. Fetch and update the refs you intend to release before building.
+The supported targets are 1.29.1, 1.34.2, 1.39.1, 1.40.8, 1.41.1, and 1.42.0. The builder uses the current commit for every target. Pass `-SourceBranch` to build a different branch or commit.
 
-Use `-NoMerge` to build the exact version-branch commits. Omit it to combine the version branches with the current commit or a specific `-SourceBranch` before staging. Initialize the protobuf submodule and make sure the NuGet packages directory is available before compiling.
+On a clean Windows checkout, initialize the submodules and restore the plugin's NuGet packages from the repository root.
+
+```powershell
+git submodule update --init --recursive
+msbuild TournamentAssistant/TournamentAssistant.csproj /t:Restore /p:RestorePackagesConfig=true "/p:RestoreRepositoryPath=$PWD\packages"
+```
 
 On the Windows build host, either arrange full game installs under `O:\BSManager\BSInstances\<version>\...`, or create a reference-only root with the same version subdirectories and pass `-ReferencesRoot`.
 
 ```powershell
-pwsh ./build-all-versions.ps1 -SkipUi -NoMerge -GameVersion All -PluginVersion 1.6.0 -BeatSaberBaseDir 'O:\BSManager\BSInstances'
-pwsh ./build-all-versions.ps1 -SkipUi -NoMerge -GameVersion 1.40.8 -PluginVersion 1.6.0
+pwsh ./build-all-versions.ps1 -SkipUi -GameVersion All -PluginVersion 1.6.0 -BeatSaberBaseDir 'O:\BSManager\BSInstances'
+pwsh ./build-all-versions.ps1 -SkipUi -GameVersion 1.40.8 -PluginVersion 1.6.0 -ReferencesRoot ./Refs
 ```
 
 With `-PluginVersion`, the builder stamps that version into the plugin and writes DLLs to `Artifacts/<plugin-version>/PCVR/` as `TournamentAssistant_<game-version>.dll`. Staged sources live under `.build/build-all-versions/<run>/<game-version>`; `-NoBuild` prepares sources without compiling, `-KeepStage` keeps them after a successful compile.

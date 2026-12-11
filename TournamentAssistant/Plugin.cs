@@ -1,5 +1,8 @@
 ﻿using BeatSaberMarkupLanguage;
 using BeatSaberMarkupLanguage.MenuButtons;
+#if BS_1_39_1_OR_NEWER
+using BeatSaberMarkupLanguage.Util;
+#endif
 using IPA;
 using IPA.Utilities.Async;
 using System;
@@ -17,6 +20,7 @@ using TournamentAssistant.Utilities;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.SimpleJSON;
+using TournamentAssistantShared.Utilities;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Config = TournamentAssistantShared.Config;
@@ -157,7 +161,14 @@ namespace TournamentAssistant
         public void OnEnable()
         {
             SongUtils.OnEnable();
+#if BS_1_39_1_OR_NEWER
+            MainMenuAwaiter.MainMenuInitializing += () =>
+            {
+                ZenjectSingleton<MenuButtons>.Instance.RegisterButton(menuButton);
+            };
+#else
             CreateMenuButton();
+#endif
 
             var scoreSaber = IPA.Loader.PluginManager.GetPluginFromId("ScoreSaber");
             if (scoreSaber != null)
@@ -211,10 +222,12 @@ namespace TournamentAssistant
             ScoreSaberInterop.InitAndSignIn();
         }
 
+#if !BS_1_39_1_OR_NEWER
         private void CreateMenuButton()
         {
             MenuButtons.instance.RegisterButton(menuButton);
         }
+#endif
 
         private void MenuButtonPressed()
         {
@@ -229,7 +242,11 @@ namespace TournamentAssistant
             _tournamentSelectionCoordinator = BeatSaberUI.CreateFlowCoordinator<TournamentSelectionCoordinator>();
             _tournamentSelectionCoordinator.DidFinishEvent += tournamentSelectionCoordinator_DidFinishEvent;
 
+#if BS_1_34_2_OR_NEWER
+            _mainFlowCoordinator.InvokeMethod("PresentFlowCoordinatorOrAskForTutorial", _tournamentSelectionCoordinator);
+#else
             _mainFlowCoordinator.PresentFlowCoordinatorOrAskForTutorial(_tournamentSelectionCoordinator);
+#endif
         }
 
         private void tournamentSelectionCoordinator_DidFinishEvent()
@@ -245,10 +262,22 @@ namespace TournamentAssistant
             BS_Utils.Utilities.BSEvents.lateMenuSceneLoadedFresh -= MenuSceneLoadedFresh;
             SaberConsentScreen.Close();
 
+#if BS_1_39_1_OR_NEWER
+            if (MenuButtons.Instance != null)
+            {
+                MenuButtons.Instance.UnregisterButton(menuButton);
+            }
+#elif BS_1_34_2_OR_NEWER
+            if (MenuButtons.instance != null)
+            {
+                MenuButtons.instance.UnregisterButton(menuButton);
+            }
+#else
             if (MenuButtons.IsSingletonAvailable && MenuButtons.instance)
             {
                 MenuButtons.instance.UnregisterButton(menuButton);
             }
+#endif
         }
     }
 }

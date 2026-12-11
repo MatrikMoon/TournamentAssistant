@@ -31,7 +31,11 @@ namespace TournamentAssistant.UI.ViewControllers
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             base.DidActivate(firstActivation, addedToHierarchy, screenSystemEnabling);
+#if BS_1_39_1_OR_NEWER
+            matchList.TableView.ClearSelection();
+#else
             matchList.tableView.ClearSelection();
+#endif
         }
 
         public void SetMatches(List<Match> matches)
