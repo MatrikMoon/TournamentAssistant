@@ -62,6 +62,10 @@ namespace TA::UI {
         std::optional<SongView> qualifierSong;
         std::vector<LeaderboardRow> leaderboard;
         int32_t remainingAttempts = -1;
+
+        // Custom saber sharing, see TA/SaberSharing.hpp
+        bool askSaberConsent = false;
+        bool sharingSabers = false;
     };
 
     // The whole TournamentAssistant menu. One instance lives on the view controller for as long as it exists
@@ -130,6 +134,7 @@ namespace TA::UI {
         reactive::IReactiveComponent* BuildQualifierListPage();
         reactive::IReactiveComponent* BuildQualifierMapsPage();
         reactive::IReactiveComponent* BuildPromptModal();
+        reactive::IReactiveComponent* BuildSaberConsentModal();
 
         std::shared_ptr<reactive::IState<bool>> IsPage(Page page);
     };

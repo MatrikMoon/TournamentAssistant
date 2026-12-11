@@ -2,23 +2,22 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Security;
-using System.Net.Sockets;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Text.Json;
-using Fleck;
 using TournamentAssistantServer.Models;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models.Packets;
-using TournamentAssistantShared.Sockets;
 using TournamentAssistantShared.Utilities;
 using TournamentAssistantShared.Models.Replay;
+using TournamentAssistantShared.Sabers;
 
 namespace TournamentAssistantServer.Sockets
 {
+    // The server no longer owns any listeners. Every client (game clients, website, overlay and live
+    // viewers) connects over a WebSocket on the one Kestrel port; the WebSocketRoutingMiddleware accepts
+    // the upgrade and hands the socket here through AcceptMainConnection / AcceptLiveReplay / AcceptLiveStats.
+    // One binary message is one protobuf Packet, with no length-prefixed "moon" header.
     public class Server
     {
         public event Func<ConnectedUser, Packet, Task> PacketReceived;
@@ -55,399 +54,149 @@ namespace TournamentAssistantServer.Sockets
         // Every client heartbeats every 10 seconds, so 30 seconds of silence means it's gone
         private static readonly TimeSpan ClientTimeout = TimeSpan.FromSeconds(30);
 
-        private Socket ipv4Server;
-        private Socket ipv6Server;
-        private WebSocketServer webSocketServer;
-        private int port;
-        private int websocketPort;
-
-        private X509Certificate2 cert;
-        private X509Certificate2 webSocketCertificate;
-
-        public Server(
-            int port,
-            X509Certificate2 cert,
-            int websocketPort = 0,
-            X509Certificate2 webSocketCertificate = null
-        )
+        public Server()
         {
-            this.port = port;
-            this.cert = cert;
-            this.websocketPort = websocketPort;
-            this.webSocketCertificate = webSocketCertificate;
         }
 
-        // Blocks while setting up listeners
+        // The only background job left: drop clients that vanished without closing their socket.
         public void Start()
         {
-            var ipv4Address = IPAddress.Any;
-            var ipv6Address = IPAddress.IPv6Any;
-            var localIPV4EndPoint = new IPEndPoint(ipv4Address, port);
-            var localIPV6EndPoint = new IPEndPoint(ipv6Address, port);
-
-            ipv4Server = new Socket(ipv4Address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-            ipv6Server = new Socket(ipv6Address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-
-            ipv4Server.Bind(localIPV4EndPoint);
-            ipv6Server.Bind(localIPV6EndPoint);
-
-            ipv4Server.Listen(100);
-            ipv6Server.Listen(100);
-
-            async Task processClient(Socket clientSocket)
-            {
-                var connectedUser = new ConnectedUser
-                {
-                    socket = clientSocket,
-                    id = Guid.NewGuid(),
-                    sslStream = new SslStream(new NetworkStream(clientSocket, ownsSocket: true)),
-                };
-
-                try
-                {
-                    // Give up on clients that don't finish the TLS handshake within 10 seconds, even ones that keep
-                    // sending a byte now and then. The async handshake also doesn't tie up a thread while it waits
-                    var handshake = connectedUser.sslStream.AuthenticateAsServerAsync(cert);
-                    if (await Task.WhenAny(handshake, Task.Delay(10000)) != handshake)
-                    {
-                        throw new TimeoutException("Client did not finish the TLS handshake in time");
-                    }
-                    await handshake;
-
-                    AddUser(connectedUser);
-
-                    if (ClientConnected != null)
-                        await ClientConnected.Invoke(connectedUser);
-
-                    ReceiveLoop(connectedUser);
-                }
-                catch (Exception e)
-                {
-                    Logger.Error(e);
-                    Logger.Error(e.Message);
-                    Logger.Error(e.StackTrace);
-                    connectedUser.sslStream.Dispose();
-
-                    // If we failed after the user was added, don't leave them behind in the user list
-                    await ClientDisconnected_Internal(connectedUser);
-                }
-            }
-
-            async Task processWebsocketClient(IWebSocketConnection websocketConnection)
-            {
-                var connectedUser = new ConnectedUser
-                {
-                    id = websocketConnection.ConnectionInfo.Id,
-                    websocketConnection = websocketConnection,
-                    websocketSendSemaphore = new(1),
-                };
-
-                AddUser(connectedUser);
-
-                if (ClientConnected != null)
-                    await ClientConnected.Invoke(connectedUser);
-            }
-
-            async Task ipv4Accept()
-            {
-                while (Enabled)
-                {
-                    // Start an asynchronous socket to listen for connections.
-                    Logger.Debug($"Waiting for an IPV4 connection on {ipv4Address}:{port} ...");
-                    Socket clientSocket;
-                    try
-                    {
-                        clientSocket = await ipv4Server.AcceptAsync();
-                    }
-                    catch (Exception e)
-                    {
-                        // An unhandled accept error would end this loop and leave the port accepting TCP but never serving it
-                        Logger.Error(e);
-                        await Task.Delay(1000);
-                        continue;
-                    }
-                    Logger.Debug($"Accepted connection on {ipv4Address}:{port} ...");
-
-                    _ = Task.Run(() => processClient(clientSocket));
-                }
-            }
-
-            async Task ipv6Accept()
-            {
-                while (Enabled)
-                {
-                    // Start an asynchronous socket to listen for connections.
-                    Logger.Debug($"Waiting for an IPV6 connection on {ipv6Address}:{port} ...");
-                    Socket clientSocket;
-                    try
-                    {
-                        clientSocket = await ipv6Server.AcceptAsync();
-                    }
-                    catch (Exception e)
-                    {
-                        // An unhandled accept error would end this loop and leave the port accepting TCP but never serving it
-                        Logger.Error(e);
-                        await Task.Delay(1000);
-                        continue;
-                    }
-                    Logger.Debug($"Accpeted connection on {ipv6Address}:{port} ...");
-
-                    _ = Task.Run(() => processClient(clientSocket));
-                }
-            }
-
-            Task websocketAccept()
-            {
-                try
-                {
-                    var scheme = webSocketCertificate == null ? "ws" : "wss";
-                    webSocketServer = new WebSocketServer($"{scheme}://0.0.0.0:{websocketPort}");
-                    if (webSocketCertificate != null)
-                    {
-                        webSocketServer.Certificate = webSocketCertificate;
-                        webSocketServer.EnabledSslProtocols = System
-                            .Security
-                            .Authentication
-                            .SslProtocols
-                            .Tls12;
-                    }
-
-                    webSocketServer.Start(socket =>
-                    {
-                        if (string.Equals(socket.ConnectionInfo.Path, "/live/stats", StringComparison.Ordinal))
-                        {
-                            var subscriber = new ConnectedUser
-                            {
-                                id = socket.ConnectionInfo.Id,
-                                websocketConnection = socket,
-                                websocketSendSemaphore = new SemaphoreSlim(1, 1),
-                            };
-                            socket.OnOpen = async () => await AddLiveStatsSubscriber(subscriber);
-                            socket.OnBinary = _ => socket.Close();
-                            socket.OnClose = () => RemoveLiveStatsSubscriber(subscriber);
-                            socket.OnError = _ => RemoveLiveStatsSubscriber(subscriber);
-                            return;
-                        }
-
-                        var livePlatformId = GetLivePlatformId(socket.ConnectionInfo.Path);
-                        if (livePlatformId != null)
-                        {
-                            var subscriber = new ConnectedUser
-                            {
-                                id = socket.ConnectionInfo.Id,
-                                websocketConnection = socket,
-                                websocketSendSemaphore = new SemaphoreSlim(1, 1),
-                            };
-                            socket.OnOpen = async () => await AddLiveReplaySubscriber(livePlatformId, subscriber);
-                            socket.OnBinary = _ => socket.Close();
-                            socket.OnClose = () => RemoveLiveReplaySubscriber(livePlatformId, subscriber);
-                            socket.OnError = _ => RemoveLiveReplaySubscriber(livePlatformId, subscriber);
-                            return;
-                        }
-
-                        // Browsers answer our pings on their own, even from throttled background tabs
-                        socket.OnPong = _ =>
-                        {
-                            var player = GetUserById(socket.ConnectionInfo.Id);
-                            if (player != null) player.lastReceived = DateTime.UtcNow;
-                        };
-
-                        socket.OnClose = async () =>
-                        {
-                            Logger.Warning($"OnClose: {socket.ConnectionInfo.Id}");
-                            var player = GetUserById(socket.ConnectionInfo.Id);
-
-                            if (player != null)
-                            {
-                                await ClientDisconnected_Internal(player);
-                            }
-                        };
-
-                        socket.OnBinary = async receiveResult =>
-                        {
-                            var player = GetUserById(socket.ConnectionInfo.Id);
-
-                            // Accept the connection if the client doesn't exist yet
-                            if (player == null)
-                            {
-                                Logger.Debug(
-                                    $"Accpeted WebSocket connection on {webSocketServer.Location} ..."
-                                );
-                                await processWebsocketClient(socket);
-                                Logger.Success($"Client Connected: {socket.ConnectionInfo.Id}");
-
-                                player = GetUserById(socket.ConnectionInfo.Id);
-                            }
-
-                            player.lastReceived = DateTime.UtcNow;
-
-                            try
-                            {
-                                var readPacket = receiveResult.ProtoDeserialize<Packet>();
-                                if (PacketReceived != null)
-                                    await PacketReceived.Invoke(player, readPacket);
-                            }
-                            catch (Exception e)
-                            {
-                                Logger.Error(
-                                    "Caught websocket deserialization error, closing websocket"
-                                );
-                                Logger.Error(e.Message);
-                                Logger.Error(e.StackTrace);
-
-                                File.WriteAllBytes($"{player.id}-SOCKET_ERROR", receiveResult);
-
-                                socket.Close();
-                            }
-                        };
-                    });
-
-                    Logger.Debug(
-                        $"Waiting for a WebSocket connection on {webSocketServer.Location} ..."
-                    );
-                }
-                catch (Exception e)
-                {
-                    Logger.Error(e);
-                }
-
-                return Task.CompletedTask;
-            }
-
-            // A client that vanishes without closing its socket (game crash, network drop, headset asleep)
-            // never ends its ReceiveLoop, so without this it would stay in the tournament and its matches forever
-            async Task dropSilentClients()
-            {
-                while (Enabled)
-                {
-                    await Task.Delay(5000);
-
-                    foreach (var user in GetUsers())
-                    {
-                        try
-                        {
-                            // Bytes waiting on the socket mean the client is alive and we just haven't read them yet
-                            // (its receive loop is busy with a slow packet), so that doesn't count as silence
-                            if (DateTime.UtcNow - user.lastReceived > ClientTimeout && (user.socket?.Available ?? 0) == 0)
-                            {
-                                Logger.Warning($"Client {user.id} sent nothing for {ClientTimeout.TotalSeconds} seconds, disconnecting it");
-                                _ = ClientDisconnected_Internal(user);
-                            }
-                            else if (user.websocketConnection?.IsAvailable == true)
-                            {
-                                _ = user.websocketConnection.SendPing(new byte[0]);
-                            }
-                        }
-                        catch (ObjectDisposedException) { } // Disconnected while we were looking at it
-                        catch (Exception e)
-                        {
-                            Logger.Error(e);
-                        }
-                    }
-                }
-            }
-
-            Task.Run(ipv4Accept);
-            Task.Run(ipv6Accept);
-            Task.Run(dropSilentClients);
-
-            // Accept websocket connections if a port is specified
-            if (websocketPort > 0)
-            {
-                Task.Run(websocketAccept);
-            }
+            Task.Run(DropSilentClients);
         }
 
-        private async void ReceiveLoop(ConnectedUser player)
+        // Entry point for a game/website/overlay client connecting on "/". Runs until the socket closes.
+        public async Task AcceptMainConnection(WebSocketConnection connection)
         {
+            var connectedUser = new ConnectedUser
+            {
+                id = connection.Id,
+                websocketConnection = connection,
+                websocketSendSemaphore = new SemaphoreSlim(1, 1),
+            };
+
+            AddUser(connectedUser);
+
             try
             {
-                var streamEnded = false;
-                // Begin receiving the data from the remote device.
-                while ((player?.socket?.Connected ?? false) && !streamEnded)
-                {
-                    var bytesRead = await player.sslStream.ReadAsync(
-                        player.buffer,
-                        0,
-                        ConnectedUser.BUFFER_SIZE
-                    );
-                    if (bytesRead > 0)
-                    {
-                        player.lastReceived = DateTime.UtcNow;
-
-                        var currentBytes = new byte[bytesRead];
-                        Buffer.BlockCopy(player.buffer, 0, currentBytes, 0, bytesRead);
-
-                        player.accumulatedBytes.AddRange(currentBytes);
-                        if (player.accumulatedBytes.Count >= PacketWrapper.packetHeaderSize)
-                        {
-                            // If we're not at the start of a packet, increment our position until we are, or we run out of bytes
-                            var accumulatedBytes = player.accumulatedBytes.ToArray();
-                            while (
-                                accumulatedBytes.Length >= PacketWrapper.packetHeaderSize
-                                && !PacketWrapper.StreamIsAtPacket(accumulatedBytes)
-                            )
-                            {
-                                player.accumulatedBytes.RemoveAt(0);
-                                accumulatedBytes = player.accumulatedBytes.ToArray();
-                            }
-
-                            if (accumulatedBytes.Length >= PacketWrapper.packetHeaderSize
-                                && PacketWrapper.StreamIsAtPacket(accumulatedBytes))
-                            {
-                                var declaredSize = BitConverter.ToInt32(accumulatedBytes, 4);
-                                if (declaredSize < 0 || declaredSize > PacketWrapper.maxPayloadSize)
-                                    throw new InvalidDataException($"Incoming packet declares invalid payload size {declaredSize}");
-                            }
-
-                            while (
-                                accumulatedBytes.Length >= PacketWrapper.packetHeaderSize
-                                && PacketWrapper.PotentiallyValidPacket(accumulatedBytes)
-                            )
-                            {
-                                PacketWrapper readPacket = null;
-                                try
-                                {
-                                    readPacket = PacketWrapper.FromBytes(accumulatedBytes);
-                                    if (
-                                        PacketReceived?.Invoke(player, readPacket.Payload)
-                                        is Task task
-                                    )
-                                    {
-                                        await task;
-                                    }
-                                }
-                                catch (Exception e)
-                                {
-                                    Logger.Error(e.Message);
-                                    Logger.Error(e.StackTrace);
-                                }
-
-                                // Remove the bytes which we've already used from the accumulated List
-                                // If the packet failed to parse, skip the header so that the rest of the packet is consumed by the above vailidity check on the next run
-                                player.accumulatedBytes.RemoveRange(
-                                    0,
-                                    readPacket?.Size ?? PacketWrapper.packetHeaderSize
-                                );
-                                accumulatedBytes = player.accumulatedBytes.ToArray();
-                            }
-                        }
-                    }
-                    else if (bytesRead == 0)
-                    {
-                        streamEnded = true;
-                        Logger.Debug($"Server: client {player.id} has disconnected");
-                    }
-                }
+                if (ClientConnected != null)
+                    await ClientConnected.Invoke(connectedUser);
+                Logger.Success($"Client Connected: {connectedUser.id}");
             }
-            catch (ObjectDisposedException) { }
             catch (Exception e)
             {
-                Logger.Debug(e.ToString());
+                Logger.Error(e);
+            }
+
+            try
+            {
+                while (Enabled && connection.IsAvailable)
+                {
+                    var message = await connection.ReceiveMessage(CancellationToken.None);
+                    if (message == null) break;
+
+                    connectedUser.lastReceived = DateTime.UtcNow;
+
+                    try
+                    {
+                        var readPacket = message.ProtoDeserialize<Packet>();
+                        if (PacketReceived != null)
+                            await PacketReceived.Invoke(connectedUser, readPacket);
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Error("Caught websocket deserialization error, closing websocket");
+                        Logger.Error(e.Message);
+                        Logger.Error(e.StackTrace);
+                        break;
+                    }
+                }
             }
             finally
             {
-                await ClientDisconnected_Internal(player);
+                await ClientDisconnected_Internal(connectedUser);
+            }
+        }
+
+        // Entry point for a "/live/u/{platformId}" viewer. Runs until the socket closes.
+        public async Task AcceptLiveReplay(string platformId, WebSocketConnection connection)
+        {
+            var subscriber = new ConnectedUser
+            {
+                id = connection.Id,
+                websocketConnection = connection,
+                websocketSendSemaphore = new SemaphoreSlim(1, 1),
+            };
+
+            var bootstrap = AddLiveReplaySubscriber(platformId, subscriber);
+            try
+            {
+                // A viewer only receives; anything it sends is ignored, and we stay here until it closes
+                while (connection.IsAvailable)
+                {
+                    var message = await connection.ReceiveMessage(CancellationToken.None);
+                    if (message == null) break;
+                }
+            }
+            finally
+            {
+                RemoveLiveReplaySubscriber(platformId, subscriber);
+                await connection.Close();
+            }
+
+            await bootstrap;
+        }
+
+        // Entry point for a "/live/stats" viewer. Runs until the socket closes.
+        public async Task AcceptLiveStats(WebSocketConnection connection)
+        {
+            var subscriber = new ConnectedUser
+            {
+                id = connection.Id,
+                websocketConnection = connection,
+                websocketSendSemaphore = new SemaphoreSlim(1, 1),
+            };
+
+            await AddLiveStatsSubscriber(subscriber);
+            try
+            {
+                while (connection.IsAvailable)
+                {
+                    var message = await connection.ReceiveMessage(CancellationToken.None);
+                    if (message == null) break;
+                }
+            }
+            finally
+            {
+                RemoveLiveStatsSubscriber(subscriber);
+                await connection.Close();
+            }
+        }
+
+        // A client that vanishes without closing its socket (game crash, network drop, headset asleep) never
+        // ends its receive loop on its own. Kestrel's keep-alive ping usually tears the socket down, but this
+        // catches the rest by dropping anyone we haven't heard from in a while.
+        private async Task DropSilentClients()
+        {
+            while (Enabled)
+            {
+                await Task.Delay(5000);
+
+                foreach (var user in GetUsers())
+                {
+                    try
+                    {
+                        if (DateTime.UtcNow - user.lastReceived > ClientTimeout && user.websocketConnection?.IsAvailable != true)
+                        {
+                            Logger.Warning($"Client {user.id} sent nothing for {ClientTimeout.TotalSeconds} seconds and its socket is gone, disconnecting it");
+                            _ = ClientDisconnected_Internal(user);
+                        }
+                    }
+                    catch (ObjectDisposedException) { } // Disconnected while we were looking at it
+                    catch (Exception e)
+                    {
+                        Logger.Error(e);
+                    }
+                }
             }
         }
 
@@ -492,7 +241,9 @@ namespace TournamentAssistantServer.Sockets
             }
         }
 
-        private static string GetLivePlatformId(string path)
+        // Parses "/live/u/{platformId}" into the platform id, or null when the path isn't a live-replay path.
+        // Kept here so the routing middleware and the server agree on exactly what a valid platform id is.
+        public static string GetLivePlatformId(string path)
         {
             const string prefix = "/live/u/";
             if (string.IsNullOrEmpty(path) || !path.StartsWith(prefix, StringComparison.Ordinal))
@@ -693,10 +444,26 @@ namespace TournamentAssistantServer.Sockets
             }
         }
 
+        // The shared saber reference, if the player chose to share one, travels in a start-of-stream extension
+        // (SaberFiles.LiveExtensionId). It is cached with the start packet, so a viewer that joins mid-song is
+        // bootstrapped with it and can fetch the saber file, same as the first viewer.
+        private static SaberReference SaberReferenceFromStart(ReplayStreamStart start)
+        {
+            if (start?.ReplayExtensions == null) return null;
+            foreach (var extension in start.ReplayExtensions)
+            {
+                if (extension?.Id != SaberFiles.LiveExtensionId || extension.Payload == null) continue;
+                var reference = SaberReference.FromJson(System.Text.Encoding.UTF8.GetString(extension.Payload));
+                if (reference != null) return reference;
+            }
+            return null;
+        }
+
         private static LiveReplayStatus CreateLiveReplayStatus(string platformId, string playerName, ReplayStreamPacket packet)
         {
             var start = packet.Start;
             var inMatch = !string.IsNullOrWhiteSpace(packet.MatchId);
+            var saber = SaberReferenceFromStart(start);
             return new LiveReplayStatus
             {
                 PlatformId = platformId,
@@ -710,6 +477,10 @@ namespace TournamentAssistantServer.Sockets
                 ClientStartTimeUnixMs = start.ClientStartTimeUnixMs,
                 ServerStartTimeUnixMs = start.ServerStartTimeUnixMs,
                 GameSessionId = start.GameSessionId,
+                // The shared saber reference, if the player chose to share it, so a viewer can fetch the file
+                SaberGuid = saber?.Guid,
+                SaberDownloadUrl = saber?.Url,
+                SaberFileName = saber?.FileName,
                 Player = start.Player == null ? null : new LiveReplayPlayer
                 {
                     PlayerId = start.Player.PlayerId,
@@ -747,6 +518,9 @@ namespace TournamentAssistantServer.Sockets
                 ClientStartTimeUnixMs = status.ClientStartTimeUnixMs,
                 ServerStartTimeUnixMs = status.ServerStartTimeUnixMs,
                 GameSessionId = status.GameSessionId,
+                SaberGuid = status.SaberGuid,
+                SaberDownloadUrl = status.SaberDownloadUrl,
+                SaberFileName = status.SaberFileName,
                 Player = status.Player,
                 Beatmap = status.Beatmap,
                 ReplayMetadata = status.ReplayMetadata
@@ -812,12 +586,10 @@ namespace TournamentAssistantServer.Sockets
 
         private async Task ClientDisconnected_Internal(ConnectedUser player)
         {
-            // Actually close the connection. When we give up on a client (failed send, went silent) the socket
-            // used to stay open, so the client thought it was still connected while the server had forgotten it
             try
             {
-                player.websocketConnection?.Close();
-                player.sslStream?.Dispose();
+                if (player.websocketConnection != null)
+                    await player.websocketConnection.Close();
             }
             catch (Exception e)
             {
@@ -873,25 +645,13 @@ namespace TournamentAssistantServer.Sockets
                 // Wait for any previous writes to complete before sending another
                 await connectedUser.writeSemaphore.WaitAsync();
 
-                if (connectedUser.sslStream != null)
-                {
-                    var data = packet.ToBytes();
-
-                    // Console.WriteLine($"Sending: {data.Length} bytes");
-                    await connectedUser.sslStream.WriteAsync(data, 0, data.Length);
-                }
-                else if (
-                    connectedUser.websocketConnection != null
-                    && connectedUser.websocketConnection.IsAvailable
-                )
+                if (connectedUser.websocketConnection != null && connectedUser.websocketConnection.IsAvailable)
                 {
                     var data = packet.Payload.ProtoSerialize();
                     await connectedUser.websocketConnection.Send(data);
                 }
                 else
-                    throw new Exception(
-                        "ConnectedUser must have either a networkStream or websocketContext to send data"
-                    );
+                    throw new Exception("ConnectedUser has no open websocket to send data on");
             }
             catch (Exception e)
             {
@@ -908,16 +668,6 @@ namespace TournamentAssistantServer.Sockets
         /// Waits for a response to the request with the designated ID, or if none is supplied,
         /// any request at all. After which, it will unsubscribe from the event
         /// </summary>
-        /// <param name="clientId">The id of the client to which to send the request</param>
-        /// <param name="requestPacket">The packet to send</param>
-        /// <param name="onReceived">A Function executed when a matching Packet is received. If no <paramref name="id"/> is provided, this will trigger on any Packet with an id.
-        /// This Function should return a boolean indicating whether or not the request was satisfied. For example, if it returns True, the event subscription is cancelled and the timer
-        /// destroyed, and no more messages will be parsed through the Function. If it returns false, it is assumed that the Packet was unsatisfactory, and the Function will continue to receive
-        /// potential matches.</param>
-        /// <param name="id">The id of the Packet to wait for. Optional. If none is provided, all Packets with ids will be sent to <paramref name="onReceived"/>.</param>
-        /// <param name="onTimeout">A Function that executes in the event of a timeout. Optional.</param>
-        /// <param name="timeout">Duration in milliseconds before the wait times out.</param>
-        /// <returns></returns>
         public async Task SendAndAwaitResponse(
             Guid clientId,
             PacketWrapper requestPacket,
@@ -963,17 +713,9 @@ namespace TournamentAssistantServer.Sockets
         public void Shutdown()
         {
             Enabled = false;
-            if (ipv4Server.Connected)
-                ipv4Server.Shutdown(SocketShutdown.Both);
-            ipv4Server.Close();
-
-            if (ipv6Server.Connected)
-                ipv6Server.Shutdown(SocketShutdown.Both);
-            ipv6Server.Close();
-
-            if (webSocketServer != null)
+            foreach (var user in GetUsers())
             {
-                webSocketServer.Dispose();
+                try { _ = user.websocketConnection?.Close(); } catch { }
             }
         }
     }

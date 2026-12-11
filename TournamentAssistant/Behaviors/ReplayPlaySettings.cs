@@ -13,8 +13,8 @@ namespace TournamentAssistant.Behaviors
 {
     internal static class ReplayPlaySettings
     {
+        // The server accepts start extensions up to 32 KiB
         private const int MaxHsvJsonBytes = 32 * 1024;
-        private const int MaxHsvPayloadBytes = 8 * 1024;
         private const int MaxHsvSelectorBytes = 8 * 1024;
 
         public static ReplayExtension Create(object sceneSetup, Color leftSaber, Color rightSaber,
@@ -54,31 +54,25 @@ namespace TournamentAssistant.Behaviors
                 Integer(stream, Integer(settings, "arcsVisible", "arcVisibility"));
                 return new ReplayExtension
                 {
-                    Id = "scoresaber.play-settings",
+                    Id = "ta.play-settings",
                     Version = 1,
                     Payload = stream.ToArray()
                 };
             }
         }
 
+        // The player's selected HitScoreVisualizer profile as it is on disk, like the Quest client sends it
         public static ReplayExtension CreateHsvProfile()
         {
             try
             {
-                // ScoreSaber owns the wire codec. If it is not installed/loaded, HSV is
-                // deliberately omitted while Beat Saber's built-in custom colors remain.
-                var codec = AppDomain.CurrentDomain.GetAssemblies()
-                    .Select(x => x.GetType("ScoreSaber.Features.Replays.Format.HsvReplayConfigCodec", false))
-                    .FirstOrDefault(x => x != null);
-                if (codec == null) return null;
-
                 var profilePath = SelectedHsvProfilePath();
                 if (profilePath == null) return null;
-                return ProfileExtension(codec, profilePath, File.ReadAllText(profilePath));
+                return ProfileExtension(profilePath, File.ReadAllText(profilePath));
             }
             catch (Exception ex)
             {
-                Logger.Debug("Failed to record ScoreSaber HSV config: " + ex.Message);
+                Logger.Debug("Failed to share the HSV profile: " + ex.Message);
                 return null;
             }
         }
@@ -144,21 +138,20 @@ namespace TournamentAssistant.Behaviors
             return null;
         }
 
-        private static ReplayExtension ProfileExtension(Type codec, string path, string json)
+        private static ReplayExtension ProfileExtension(string path, string json)
         {
             var extension = Path.GetExtension(path);
             if (!string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(extension, ".hsv", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(extension, ".hsvconfig", StringComparison.OrdinalIgnoreCase)) return null;
-            if (string.IsNullOrEmpty(json) || Encoding.UTF8.GetByteCount(json) > MaxHsvJsonBytes) return null;
 
-            var encode = codec.GetMethod("TryEncodeJson", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
-            if (encode == null) return null;
-            var arguments = new object[] { json, null, null };
-            if (!(encode.Invoke(null, arguments) is bool success) || !success) return null;
-            var payload = arguments[1] as byte[];
-            if (payload == null || payload.Length == 0 || payload.Length > MaxHsvPayloadBytes) return null;
-            return new ReplayExtension { Id = "scoresaber.hsv-config", Version = 1, Payload = payload };
+            var payload = Encoding.UTF8.GetBytes(json ?? string.Empty);
+            if (payload.Length == 0 || payload.Length > MaxHsvJsonBytes) return null;
+
+            var profile = JToken.Parse(json) as JObject;
+            if (profile == null || profile["judgments"] == null) return null;
+
+            return new ReplayExtension { Id = "ta.hsv-profile", Version = 1, Payload = payload };
         }
 
         private static object Member(object target, params string[] names)

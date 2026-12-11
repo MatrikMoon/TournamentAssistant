@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
+using TournamentAssistant.Behaviors;
 using TournamentAssistantShared;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -41,7 +42,11 @@ namespace TournamentAssistant.Utilities
             if (refreshWhenDownloaded && results.Any(x => x.succeeded))
             {
                 var refreshed = false;
+#if BS_1_39_1_OR_NEWER
+                Action<Loader, ConcurrentDictionary<string, BeatmapLevel>> songsLoaded = (_, __) => refreshed = true;
+#else
                 Action<Loader, ConcurrentDictionary<string, CustomPreviewBeatmapLevel>> songsLoaded = (_, __) => refreshed = true;
+#endif
 
                 Loader.SongsLoadedEvent += songsLoaded;
                 Loader.Instance.RefreshSongs(false);
@@ -104,7 +109,11 @@ namespace TournamentAssistant.Utilities
                         }
                     }
 
+#if BS_1_34_2_OR_NEWER
+                    if (timeout || www.result != UnityWebRequest.Result.Success)
+#else
                     if (www.isNetworkError || www.isHttpError || timeout)
+#endif
                     {
                         Logger.Error($"Error downloading song {hash}: {(timeout ? "timed out" : www.error)}");
                         songDownloaded?.Invoke(levelId, false);

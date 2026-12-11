@@ -16,6 +16,14 @@ namespace TournamentAssistantServer
             AppDomain.CurrentDomain.UnhandledException += UnhandledException;
             TaskScheduler.UnobservedTaskException += TaskScheduler_UnobservedTaskException;
 
+            // Maintenance modes run a single job and exit, rather than starting the server. They read the same
+            // .env configuration, so they can be run in a one-shot container (see the scripts/ folder).
+            if (args.Length > 0 && args[0].StartsWith("--"))
+            {
+                Environment.Exit(RunMaintenance(args));
+                return;
+            }
+
             DrawWelcomeMessage();
 
             Server = new TAServer(args.Length > 0 ? args[0] : null);
@@ -23,6 +31,68 @@ namespace TournamentAssistantServer
 
             // Block forever
             new AutoResetEvent(false).WaitOne();
+        }
+
+        // Handles the --migrate-files / --migrate-replays / --set-tournament-server maintenance modes.
+        // Returns a process exit code (0 on success).
+        private static int RunMaintenance(string[] args)
+        {
+            try
+            {
+                var server = new TAServer();
+                switch (args[0])
+                {
+                    case "--migrate-files":
+                        server.RunFileMigration().GetAwaiter().GetResult();
+                        return 0;
+
+                    case "--migrate-replays":
+                        if (args.Length < 2)
+                        {
+                            Console.WriteLine("Usage: --migrate-replays <postgres-url>");
+                            Console.WriteLine("Imports an old Postgres replay database into the SQLite metadata database and the bucket.");
+                            return 1;
+                        }
+                        server.ImportReplaysFromPostgres(args[1]).GetAwaiter().GetResult();
+                        return 0;
+
+                    case "--set-tournament-server":
+                        if (args.Length < 3)
+                        {
+                            Console.WriteLine("Usage: --set-tournament-server <address> <port> [websocketPort] [serverName]");
+                            return 1;
+                        }
+
+                        var address = args[1];
+                        if (!int.TryParse(args[2], out var port))
+                        {
+                            Console.WriteLine($"Invalid port: {args[2]}");
+                            return 1;
+                        }
+
+                        var websocketPort = port;
+                        if (args.Length >= 4 && !int.TryParse(args[3], out websocketPort))
+                        {
+                            Console.WriteLine($"Invalid websocket port: {args[3]}");
+                            return 1;
+                        }
+
+                        var serverName = args.Length >= 5 ? args[4] : null;
+                        server.SetTournamentServer(address, port, websocketPort, serverName);
+                        return 0;
+
+                    default:
+                        Console.WriteLine($"Unknown maintenance mode: {args[0]}");
+                        Console.WriteLine("Available: --migrate-files, --migrate-replays <postgres-url>, --set-tournament-server <address> <port> [websocketPort] [serverName]");
+                        return 1;
+                }
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"Maintenance failed: {e.Message}");
+                Console.WriteLine(e.StackTrace);
+                return 1;
+            }
         }
 
         private static void OnServiceCollectionCreated(IServiceCollection collection)
@@ -39,12 +109,13 @@ namespace TournamentAssistantServer
             {
                 webBuilder.UseKestrel(options =>
                 {
-                    options.ListenAnyIP(8678, listenOptions =>
+                    // The one port serves everything: websockets, /api, /live, /swagger, /bks and oauth.
+                    // Plain HTTP by default (a reverse proxy terminates TLS); TLS only when TA_USE_TLS is set.
+                    options.ListenAnyIP(Server.ListenPort, listenOptions =>
                     {
-                        var certificate = Server.GetApiCertificate();
-                        if (certificate != null)
+                        if (Server.UseTls && Server.TlsCertificate != null)
                         {
-                            listenOptions.UseHttps(certificate);
+                            listenOptions.UseHttps(Server.TlsCertificate);
                         }
                     });
                 });

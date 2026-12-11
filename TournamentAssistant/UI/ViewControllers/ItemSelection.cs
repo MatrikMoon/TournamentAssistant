@@ -25,7 +25,11 @@ namespace TournamentAssistant.UI.ViewControllers
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             base.DidActivate(firstActivation, addedToHierarchy, screenSystemEnabling);
+#if BS_1_39_1_OR_NEWER
+            itemList.TableView.ClearSelection();
+#else
             itemList.tableView.ClearSelection();
+#endif
         }
 
         public void SetItems(List<ListItem> items)
@@ -37,7 +41,11 @@ namespace TournamentAssistant.UI.ViewControllers
                 this.items.AddRange(items.Select(x => new GenericItem(x)));
             }
 
+#if BS_1_39_1_OR_NEWER
+            itemList?.TableView.ReloadData();
+#else
             itemList?.tableView.ReloadData();
+#endif
         }
 
         [UIAction("item-selected")]

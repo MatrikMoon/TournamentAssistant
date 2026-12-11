@@ -1,5 +1,8 @@
 ﻿using BeatSaberMarkupLanguage;
 using BeatSaberMarkupLanguage.MenuButtons;
+#if BS_1_39_1_OR_NEWER
+using BeatSaberMarkupLanguage.Util;
+#endif
 using IPA;
 using IPA.Utilities.Async;
 using System;
@@ -9,6 +12,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using TournamentAssistant.Behaviors;
+using TournamentAssistant.UI;
 using TournamentAssistant.Interop;
 using TournamentAssistant.UI.FlowCoordinators;
 using TournamentAssistant.UnityUtilities;
@@ -16,6 +20,7 @@ using TournamentAssistant.Utilities;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.SimpleJSON;
+using TournamentAssistantShared.Utilities;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Config = TournamentAssistantShared.Config;
@@ -156,7 +161,14 @@ namespace TournamentAssistant
         public void OnEnable()
         {
             SongUtils.OnEnable();
+#if BS_1_39_1_OR_NEWER
+            MainMenuAwaiter.MainMenuInitializing += () =>
+            {
+                ZenjectSingleton<MenuButtons>.Instance.RegisterButton(menuButton);
+            };
+#else
             CreateMenuButton();
+#endif
 
             var scoreSaber = IPA.Loader.PluginManager.GetPluginFromId("ScoreSaber");
             if (scoreSaber != null)
@@ -171,6 +183,14 @@ namespace TournamentAssistant
 
             SceneManager.sceneLoaded += SceneManager_sceneLoaded;
             SceneManager.sceneUnloaded += SceneManager_sceneUnloaded;
+
+            // Whether to share custom sabers is asked as soon as the menu is up, and every time it comes back until answered
+            BS_Utils.Utilities.BSEvents.lateMenuSceneLoadedFresh += MenuSceneLoadedFresh;
+        }
+
+        private void MenuSceneLoadedFresh(ScenesTransitionSetupDataSO _)
+        {
+            SaberConsentScreen.Show();
         }
 
         public static string[] GetPluginList()
@@ -183,6 +203,7 @@ namespace TournamentAssistant
             if (scene.name == "GameCore")
             {
                 MidPlayModifiers.GameSceneLoaded();
+                SaberConsentScreen.Hide();
             }
         }
 
@@ -191,6 +212,7 @@ namespace TournamentAssistant
             if (scene.name == "GameCore")
             {
                 MidPlayModifiers.GameSceneUnloaded();
+                SaberConsentScreen.Show();
             }
         }
 
@@ -200,18 +222,31 @@ namespace TournamentAssistant
             ScoreSaberInterop.InitAndSignIn();
         }
 
+#if !BS_1_39_1_OR_NEWER
         private void CreateMenuButton()
         {
             MenuButtons.instance.RegisterButton(menuButton);
         }
+#endif
 
         private void MenuButtonPressed()
         {
+            // Nothing in TournamentAssistant opens before the custom saber question is answered
+            if (SaberSharing.ConsentNeeded)
+            {
+                SaberConsentScreen.Show();
+                return;
+            }
+
             _mainFlowCoordinator = Resources.FindObjectsOfTypeAll<MainFlowCoordinator>().First();
             _tournamentSelectionCoordinator = BeatSaberUI.CreateFlowCoordinator<TournamentSelectionCoordinator>();
             _tournamentSelectionCoordinator.DidFinishEvent += tournamentSelectionCoordinator_DidFinishEvent;
 
+#if BS_1_34_2_OR_NEWER
+            _mainFlowCoordinator.InvokeMethod("PresentFlowCoordinatorOrAskForTutorial", _tournamentSelectionCoordinator);
+#else
             _mainFlowCoordinator.PresentFlowCoordinatorOrAskForTutorial(_tournamentSelectionCoordinator);
+#endif
         }
 
         private void tournamentSelectionCoordinator_DidFinishEvent()
@@ -224,10 +259,25 @@ namespace TournamentAssistant
 
         public void Dispose()
         {
+            BS_Utils.Utilities.BSEvents.lateMenuSceneLoadedFresh -= MenuSceneLoadedFresh;
+            SaberConsentScreen.Close();
+
+#if BS_1_39_1_OR_NEWER
+            if (MenuButtons.Instance != null)
+            {
+                MenuButtons.Instance.UnregisterButton(menuButton);
+            }
+#elif BS_1_34_2_OR_NEWER
+            if (MenuButtons.instance != null)
+            {
+                MenuButtons.instance.UnregisterButton(menuButton);
+            }
+#else
             if (MenuButtons.IsSingletonAvailable && MenuButtons.instance)
             {
                 MenuButtons.instance.UnregisterButton(menuButton);
             }
+#endif
         }
     }
 }

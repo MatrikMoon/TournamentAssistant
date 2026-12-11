@@ -11,12 +11,13 @@ using TournamentAssistantServer.Sockets;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.Models.Packets;
-using TournamentAssistantShared.Sockets;
 using static TournamentAssistantShared.Constants;
 using System.Security.Cryptography.X509Certificates;
 using TournamentAssistantShared.Models.Replay;
 using TournamentAssistantServer.Models;
 using TournamentAssistantServer.Webhooks;
+using TournamentAssistantServer.Downloads;
+using TournamentAssistantServer.FileStorage;
 using TournamentAssistantServer.Replays;
 
 namespace TournamentAssistantServer
@@ -47,16 +48,22 @@ namespace TournamentAssistantServer
         private WebhookService WebhookService { get; set; }
         private ReplayStorage ReplayStorage { get; set; }
         private ReplayUploads ReplayUploads { get; set; }
+        private FileService FileService { get; set; }
+        private SaberUploads SaberUploads { get; set; }
+        private DownloadService DownloadService { get; set; }
         private Scheduler Scheduler { get; set; }
 
         private ServerConfig Config { get; set; }
 
-        public string ReplayDownloadBaseUrl => Config.ReplayDownloadBaseUrl;
+        public string ReplayDownloadBaseUrl => Config.PublicBaseUrl;
 
-        public X509Certificate2 GetApiCertificate()
-        {
-            return Config.ApiUseSsl ? Config.ServerCert : null;
-        }
+        // The public base URL of the server, used in links to stored files (e.g. {ApiBaseUrl}/api/sabers/{guid})
+        public string ApiBaseUrl => Config.PublicBaseUrl;
+
+        // The one port everything is served on, and whether to terminate TLS in-process (only without a proxy)
+        public int ListenPort => Config.ListenPort;
+        public bool UseTls => Config.UseTls;
+        public X509Certificate2 TlsCertificate => Config.TlsCertificate;
 
         public Task BroadcastReplayStream(Guid publisherId, string platformId, string playerName, ReplayStreamPacket packet) =>
             server.BroadcastReplayStream(publisherId, platformId, playerName, packet);
@@ -71,6 +78,78 @@ namespace TournamentAssistantServer
         {
             Directory.CreateDirectory("files");
             Config = new ServerConfig(botTokenArg);
+        }
+
+        private FileService CreateFileService()
+        {
+            var store = new FileStore("files/FileDatabase.db");
+            var local = new LocalObjectStorage(FileService.LocalRoot);
+
+            S3ObjectStorage s3 = null;
+            if (Config.S3Configured)
+            {
+                s3 = new S3ObjectStorage(Config.S3Endpoint, Config.S3Region, Config.S3Bucket, Config.S3AccessKey, Config.S3SecretKey);
+                Logger.Info($"Storing files in {s3.Description}");
+            }
+            else
+            {
+                Logger.Info($"No S3 access key is configured (s3AccessKey in serverConfig.json), storing files in {local.Description}");
+            }
+
+            return new FileService(store, local, s3);
+        }
+
+        // -- Maintenance entry points, run from the CLI (see Entry.Main) instead of on startup -- //
+
+        // Moves local files (images, sabers, replays) into the configured S3 bucket. Does nothing destructive
+        // if S3 isn't configured.
+        public async Task RunFileMigration()
+        {
+            Directory.CreateDirectory("files");
+
+            FileService = CreateFileService();
+            Logger.Info("Migrating local files into object storage...");
+            await FileService.MigrateLocalFiles();
+            Logger.Success("Local file migration complete");
+        }
+
+        // One-time import of an old Postgres replay database into the SQLite metadata database and the bucket.
+        // The Postgres URL is passed on the command line, not read from configuration.
+        public async Task ImportReplaysFromPostgres(string postgresUrl)
+        {
+            Directory.CreateDirectory("files");
+
+            DatabaseService = new DatabaseService();
+            FileService = CreateFileService();
+            ReplayStorage = new ReplayStorage(DatabaseService, FileService);
+            Logger.Info("Importing replays from Postgres into the SQLite metadata database and object storage...");
+            await ReplayStorage.ImportFromPostgres(postgresUrl);
+            Logger.Success("Replay import complete");
+        }
+
+        // Points every (non-archived) tournament in the database at one server address/port. Used after the
+        // move to a single port so existing tournaments advertise the new endpoint (e.g. 443) to clients.
+        public void SetTournamentServer(string address, int port, int websocketPort, string name)
+        {
+            Directory.CreateDirectory("files");
+
+            using var db = new Database.Contexts.TournamentDatabaseContext();
+            db.Database.EnsureCreated();
+
+            var tournaments = db.Tournaments.AsEnumerable().Where(x => !x.Old).ToList();
+            foreach (var tournament in tournaments)
+            {
+                tournament.ServerAddress = address;
+                tournament.ServerPort = port.ToString();
+                tournament.ServerWebsocketPort = websocketPort.ToString();
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    tournament.ServerName = name;
+                }
+            }
+
+            db.SaveChanges();
+            Logger.Success($"Updated {tournaments.Count} tournament(s) to {address} (port {port}, websocket port {websocketPort})");
         }
 
         public void RegisterHandlerService(PacketService.PacketService packetService)
@@ -91,14 +170,23 @@ namespace TournamentAssistantServer
             // Load saved tournaments from database
             await StateManager.LoadSavedTournaments();
 
-            // Set up replay storage, and the jobs that hide inactive tournaments and remove old replays
-            ReplayStorage = new ReplayStorage(Config.ReplayDatabaseUrl);
+            // Set up file storage: images, custom sabers and replays
+            FileService = CreateFileService();
+            SaberUploads = new SaberUploads();
+            DownloadService = new DownloadService(FileService, Config.DownloadsUploadKey);
+
+            // Set up replay storage (SQLite metadata + object storage), and the jobs that hide inactive
+            // tournaments and remove old replays
+            ReplayStorage = new ReplayStorage(DatabaseService, FileService);
             ReplayUploads = new ReplayUploads();
-            Scheduler = new Scheduler(StateManager, DatabaseService, ReplayStorage, ReplayUploads);
+            Scheduler = new Scheduler(StateManager, DatabaseService, ReplayStorage, ReplayUploads, SaberUploads);
             Scheduler.Start();
 
-            // Set up Authorization Manager
-            AuthorizationService = new AuthorizationService(DatabaseService, Config.ServerCert, Config.BeatKhanaPublicKey, Config.PluginCert, Config.MockCert);
+            // Moving old local files and Postgres replays into the bucket is no longer done on startup. Run it
+            // deliberately with scripts/migrate-files-to-s3.ps1 (the server's --migrate-files / --migrate-replays modes)
+
+            // Set up Authorization Manager. Keys are non-expiring RSA keys, not X509 certs
+            AuthorizationService = new AuthorizationService(DatabaseService, Config.ServerSigningKey, Config.BeatKhanaPublicKey, Config.PluginPublicKey, Config.MockPublicKey);
 
             // Create the default server list
             ServerConnections = new List<TAClient>();
@@ -120,36 +208,41 @@ namespace TournamentAssistantServer
 
             Logger.Info("Starting the server...");
 
-            // Set up OAuth Server if applicable settings have been set
-            if (Config.OAuthPort > 0)
+            // Set up OAuth Server if Discord credentials are configured. It no longer has its own listener;
+            // OAuthController serves its callback on the one Kestrel port at /oauth
+            if (Config.OAuthConfigured)
             {
-                oauthServer = new OAuthServer(AuthorizationService, Config.Address, Config.OAuthPort, Config.OAuthClientId, Config.OAuthClientSecret);
+                oauthServer = new OAuthServer(AuthorizationService, Config.OAuthRedirectUrl, Config.OAuthClientId, Config.OAuthClientSecret);
                 oauthServer.UserNeedsToUpdate += OAuthServer_UserNeedsToUpdate;
-                oauthServer.Start();
             }
 
-            // Set up event listeners
-            server = new Server(
-                Config.Port,
-                Config.ServerCert,
-                Config.WebsocketPort,
-                Config.WebsocketUseSsl ? Config.ServerCert : null
-            );
+            // The server no longer owns listeners; Kestrel accepts every connection and hands websockets here
+            server = new Server();
             server.ClientConnected += Server_ClientConnected;
             server.ClientDisconnected += Server_ClientDisconnected;
             server.PacketReceived += Server_PacketReceived_AckHandler;
 
             var serviceCollection = new ServiceCollection()
                 .AddSingleton(this)
+                .AddSingleton(server)
                 .AddSingleton(StateManager)
                 .AddSingleton(DatabaseService)
                 .AddSingleton(AuthorizationService)
                 .AddSingleton(ReplayStorage)
-                .AddSingleton(ReplayUploads);
+                .AddSingleton(ReplayUploads)
+                .AddSingleton(FileService)
+                .AddSingleton(SaberUploads)
+                .AddSingleton(DownloadService);
 
             if (QualifierBot != null)
             {
                 serviceCollection.AddSingleton(QualifierBot);
+            }
+
+            // Registered so OAuthController can reach it. Absent when Discord OAuth is not configured
+            if (oauthServer != null)
+            {
+                serviceCollection.AddSingleton(oauthServer);
             }
 
             var serviceProvider = serviceCollection.BuildServiceProvider();
@@ -159,17 +252,17 @@ namespace TournamentAssistantServer
 
             server.Start();
 
-            // Add self to known servers
+            // Add self to known servers. One public endpoint now, so the game and websocket ports are the same
             await StateManager.AddServer(new CoreServer
             {
-                Address = Config.Address == "[serverAddress]" ? "127.0.0.1" : Config.Address,
-                Port = Config.Port,
-                WebsocketPort = Config.WebsocketPort,
+                Address = Config.Address,
+                Port = Config.PublicPort,
+                WebsocketPort = Config.PublicPort,
                 Name = Config.ServerName
             });
 
             // (Optional) Verify that this server can be reached from the outside
-            await Verifier.VerifyServer(Config.Address, Config.Port);
+            await Verifier.VerifyServer(Config.Address, Config.PublicPort);
 
             if (onServiceCollectionCreated != null)
             {

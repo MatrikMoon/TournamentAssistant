@@ -1,11 +1,13 @@
 // The pages of TournamentApp. Every page is built once and bound to the snapshot, so a rebuild only updates what changed
 #include "TA/UI/TournamentApp.hpp"
 
+#include "TA/SaberSharing.hpp"
 #include "TA/UI/Format.hpp"
 #include "TA/UI/ImageCache.hpp"
 #include "TA/UI/Theme.hpp"
 #include "TA/UI/Widgets.hpp"
 
+#include "TMPro/FontStyles.hpp"
 #include "TMPro/TextAlignmentOptions.hpp"
 #include "UnityEngine/RectTransform.hpp"
 #include "UnityEngine/Vector3.hpp"
@@ -179,8 +181,27 @@ namespace TA::UI {
             return allowed <= 0 || snapshot.remainingAttempts > 0;
         }
 
+        constexpr UnityEngine::Color kSaberWarningColor{1.0f, 0.18f, 0.18f, 1.0f};
+
+        // The big red reminder that the player's sabers will be shared, shown while the Share Custom Sabers modifier is on
+        IReactiveComponent* saberWarning(StateBinding<bool> visible, float size) {
+            return text(centered(Style::Body({
+                .flexItem = {.flexShrink = 0.0f},
+                .sEnabled = std::move(visible),
+                .text = SaberSharing::kWarningText,
+                .fontSize = size,
+                .fontStyle = TMPro::FontStyles::Bold,
+                .color = kSaberWarningColor,
+            })));
+        }
+
+        // Pages showing a song have the warning above its name instead of under the header
+        bool showsSongCard(Snapshot const& s) {
+            return (s.page == Page::Room && s.roomSong.has_value()) || (s.page == Page::QualifierMaps && s.qualifierSong.has_value());
+        }
+
         // Cover, name, artist, mapper, difficulty and stats of one song
-        IReactiveComponent* songCard(std::shared_ptr<IState<SongView>> song, bool compact) {
+        IReactiveComponent* songCard(std::shared_ptr<IState<SongView>> song, bool compact, StateBinding<bool> warning) {
             auto details = [song](auto fn) {
                 return song->Map([fn](SongView const& view) { return fn(view.map.gameplayParameters, view.details); });
             };
@@ -200,6 +221,7 @@ namespace TA::UI {
                         .sUrl = details([](GameplayParameters const&, Song::SongDetails const& info) { return info.coverUrl; }),
                     }),
                     column({
+                        saberWarning(std::move(warning), compact ? Theme::kBodySize : Theme::kBodySize + 0.4f),
                         text(Style::SingleLine({
                             .sText = details([](GameplayParameters const& parameters, Song::SongDetails const& info) { return Format::songName(parameters, info); }),
                             .fontSize = compact ? Theme::kBodySize + 0.6f : Theme::kHeadingSize,
@@ -253,7 +275,9 @@ namespace TA::UI {
         auto connectingOnly = _snapshot->Map([](Snapshot const& s) { return !s.connected && s.connecting; });
         auto offline = _snapshot->Map([](Snapshot const& s) { return !s.connected && !s.connecting; });
 
-        return row({
+        auto headerWarning = _snapshot->Map([](Snapshot const& s) { return s.sharingSabers && !showsSongCard(s); });
+
+        return column({row({
             column({
                 text(Style::Title({.text = "TournamentAssistant"})),
                 text(Style::SingleLine({
@@ -269,7 +293,9 @@ namespace TA::UI {
             Pill("Online", Theme::kSuccess, connectedOnly),
             Pill("Connecting", Theme::kWarning, connectingOnly),
             Pill("Offline", Theme::kDanger, offline),
-        }, {.gap = YogaVector::All(Theme::kGap)}, {.flexShrink = 0.0f});
+        }, {.gap = YogaVector::All(Theme::kGap)}, {.flexShrink = 0.0f}),
+            saberWarning(headerWarning, Theme::kHeadingSize - 0.4f),
+        }, {.gap = YogaVector::All(0.8f)}, {.flexShrink = 0.0f});
     }
 
     IReactiveComponent* TournamentApp::BuildConnectingPage() {
@@ -479,7 +505,7 @@ namespace TA::UI {
                 text(Style::Heading({.flexItem = fill(), .text = "Up next", .enableWrapping = false})),
                 Pill("Loading song", Theme::kWarning, _snapshot->Map([](Snapshot const& s) { return s.activeSong.has_value(); })),
             }, {.gap = YogaVector::All(Theme::kGap)}, {.flexShrink = 0.0f}),
-            songCard(song, false),
+            songCard(song, false, _snapshot->Map([](Snapshot const& s) { return s.sharingSabers; })),
             new Card({
                 .flexController = {
                     .flexDirection = FlexDirection::Column,
@@ -575,7 +601,7 @@ namespace TA::UI {
         }, {.gap = YogaVector::All(1.0f)}, {.flexBasis = 32_pct, .flexGrow = 0.0f, .flexShrink = 0.0f, .minSize = {.y = 0.0f}});
 
         auto* details = column({
-            songCard(selected, true),
+            songCard(selected, true, _snapshot->Map([](Snapshot const& s) { return s.sharingSabers; })),
             text(Style::Body({.sText = _snapshot->Map(attemptsText)})),
             row({
                 Button("Practice", [this] { PlayQualifierMap(true); }, {.width = 24.0f}),
@@ -694,6 +720,18 @@ namespace TA::UI {
                 .sEnabled = prompt->Map([](Prompt const& p) { return p.canClose; }),
                 .children = {Button("Close", [this] { RespondToPrompt(""); }, {.width = 22.0f})},
             }),
+        });
+    }
+    // Asked once per version, before anything else can be done. There's no way to close it without answering
+    IReactiveComponent* TournamentApp::BuildSaberConsentModal() {
+        return modal(_snapshot->Map([](Snapshot const& s) { return s.askSaberConsent; }), {
+            text(centered(Style::Heading({.text = "Custom sabers", .color = kSaberWarningColor}))),
+            text(centered(Style::Body({.text = SaberSharing::kConsentQuestion, .fontSize = Theme::kHeadingSize - 0.6f, .color = Theme::kText}))),
+            text(centered(Style::Body({.text = SaberSharing::kConsentDetails}))),
+            row({
+                Button("Yes, share my sabers", [] { SaberSharing::answerConsent(true); }, {.width = 36.0f, .primary = true}),
+                Button("No, keep them private", [] { SaberSharing::answerConsent(false); }, {.width = 36.0f}),
+            }, {.justifyContent = Justify::Center, .gap = YogaVector::All(Theme::kGap)}),
         });
     }
 }

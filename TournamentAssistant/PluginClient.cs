@@ -21,8 +21,13 @@ namespace TournamentAssistant
         public string SelectedTournament { get; set; }
         public string CurrentMatch { get; set; }
 
+#if BS_1_39_1_OR_NEWER
+        public event Func<BeatmapLevel, Task> LoadedSong;
+        public event Func<BeatmapKey, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, int, Task> PlaySong;
+#else
         public event Func<IBeatmapLevel, Task> LoadedSong;
         public event Func<IPreviewBeatmapLevel, BeatmapCharacteristicSO, BeatmapDifficulty, GameplayModifiers, PlayerSpecificSettings, OverrideEnvironmentSettings, ColorScheme, bool, bool, bool, bool, int, Task> PlaySong;
+#endif
 
         protected override async Task Client_PacketReceived(Packet packet)
         {
@@ -71,11 +76,31 @@ namespace TournamentAssistant
                     // Look everything up on the main thread, since the level list is rebuilt there when songs refresh.
                     // If the map, characteristic or difficulty isn't there, don't throw (which used to silently leave the
                     // player sitting in the menu while everyone else played), and don't play something else instead
+#if BS_1_39_1_OR_NEWER
+                    BeatmapLevel desiredLevel = null;
+                    BeatmapKey? desiredKey = null;
+#else
                     IPreviewBeatmapLevel desiredLevel = null;
                     BeatmapCharacteristicSO desiredCharacteristic = null;
+#endif
                     var playerData = await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
                     {
                         desiredLevel = SongUtils.GetLevelById(levelId);
+#if BS_1_39_1_OR_NEWER
+                        if (desiredLevel != null)
+                        {
+                            desiredKey = desiredLevel.GetBeatmapKeys()
+                                .Cast<BeatmapKey?>()
+                                .FirstOrDefault(x =>
+                                    (string.IsNullOrEmpty(characteristicName) || x.Value.beatmapCharacteristic.serializedName == characteristicName) &&
+                                    x.Value.difficulty == desiredDifficulty);
+
+                            if (desiredKey != null && desiredKey.Value.levelId.StartsWith("custom_level_") && !SongUtils.HasRequirements(desiredKey.Value))
+                            {
+                                desiredKey = null;
+                            }
+                        }
+#else
                         var beatmapSet = string.IsNullOrEmpty(characteristicName)
                             ? desiredLevel?.previewDifficultyBeatmapSets?.FirstOrDefault()
                             : desiredLevel?.previewDifficultyBeatmapSets?.FirstOrDefault(x => x.beatmapCharacteristic.serializedName == characteristicName);
@@ -83,17 +108,28 @@ namespace TournamentAssistant
                         {
                             desiredCharacteristic = beatmapSet.beatmapCharacteristic;
                         }
+#endif
 
                         return Resources.FindObjectsOfTypeAll<PlayerDataModel>().First().playerData;
                     });
 
+#if BS_1_39_1_OR_NEWER
+                    if (desiredLevel == null || desiredKey == null)
+#else
                     if (desiredLevel == null || desiredCharacteristic == null)
+#endif
                     {
                         Logger.Error($"Can't play {levelId} ({characteristicName} {desiredDifficulty}): {(desiredLevel == null ? "the map isn't loaded" : "it doesn't have that characteristic/difficulty")}");
                         return;
                     }
 
+#if BS_1_39_1_OR_NEWER
+                    var key = desiredKey.Value;
+
+#endif
                     var playerSettings = playerData.playerSpecificSettings;
+
+                    // We have to recreate all this to be sure autorestart is disabled, even if the coordinator hasn't specified any player settings
                     playerSettings = new PlayerSpecificSettings(
                         playerSettings.leftHanded,
                         playerSettings.playerHeight,
@@ -111,9 +147,16 @@ namespace TournamentAssistant
                         playerSettings.hideNoteSpawnEffect,
                         playerSettings.adaptiveSfx,
                         playerSettings.arcsHapticFeedback,
+#if BS_1_34_2_OR_NEWER
+                        playerSettings.arcVisibility,
+                        playerSettings.environmentEffectsFilterDefaultPreset,
+                        playerSettings.environmentEffectsFilterExpertPlusPreset,
+                        playerSettings.headsetHapticIntensity
+#else
                         playerSettings.arcsVisible,
                         playerSettings.environmentEffectsFilterDefaultPreset,
                         playerSettings.environmentEffectsFilterExpertPlusPreset
+#endif
                         );
 
                     // Override defaults if we have forced options enabled
@@ -142,7 +185,12 @@ namespace TournamentAssistant
                                 : EnvironmentEffectsFilterPreset.AllEffects,
                             playSong.GameplayParameters.PlayerSettings.Options.HasFlag(PlayerOptions.StaticLights)
                                 ? EnvironmentEffectsFilterPreset.NoEffects
+#if BS_1_34_2_OR_NEWER
+                                : EnvironmentEffectsFilterPreset.AllEffects,
+                            0.7f
+#else
                                 : EnvironmentEffectsFilterPreset.AllEffects
+#endif
                         );
                     }
 
@@ -191,7 +239,11 @@ namespace TournamentAssistant
                         EnableHMDOnly();
                     }
 
+#if BS_1_39_1_OR_NEWER
+                    PlaySong?.Invoke(key, gameplayModifiers,
+#else
                     PlaySong?.Invoke(desiredLevel, desiredCharacteristic, desiredDifficulty, gameplayModifiers,
+#endif
                         playerSettings, playerData.overrideEnvironmentSettings, colorScheme, playSong.GameplayParameters.ShowScoreboard,
                         playSong.GameplayParameters.UseSync, playSong.GameplayParameters.DisableFail, playSong.GameplayParameters.DisablePause, playSong.GameplayParameters.CountdownMs);
                 }
@@ -246,7 +298,11 @@ namespace TournamentAssistant
                         return;
                     }
 
+#if BS_1_39_1_OR_NEWER
+                    Action<BeatmapLevel> songLoaded = (loadedLevel) =>
+#else
                     Action<IBeatmapLevel> songLoaded = (loadedLevel) =>
+#endif
                     {
                         Task.Run(async () =>
                         {
@@ -296,11 +352,15 @@ namespace TournamentAssistant
                         });
                     }
 
-                    // LoadSong returns null if the song couldn't be loaded, so report that as a failure
-                    // instead of leaving the coordinator waiting for a response
+                    // LoadSong (or, from 1.39.1, the refreshed level list) can come back without the song, so report that
+                    // as a failure instead of leaving the coordinator waiting for a response
                     async Task loadLevel()
                     {
+#if BS_1_39_1_OR_NEWER
+                        var level = SongUtils.GetLevelById(loadSong.LevelId);
+#else
                         var level = await SongUtils.LoadSong(loadSong.LevelId);
+#endif
                         if (level != null)
                         {
                             songLoaded(level);

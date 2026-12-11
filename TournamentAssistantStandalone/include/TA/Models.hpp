@@ -59,7 +59,8 @@ namespace TA {
         QualifierScores,
         RemainingAttempts,
         SubmitQualifierScore,
-        SubmitReplay
+        SubmitReplay,
+        SubmitSaber
     };
 
     enum class ResponseKind {
@@ -72,7 +73,8 @@ namespace TA {
         LeaderboardEntries,
         RemainingAttempts,
         SubmitQualifierScore,
-        SubmitReplay
+        SubmitReplay,
+        SubmitSaber
     };
 
     enum class EventKind {
@@ -341,6 +343,9 @@ namespace TA {
         int32_t chunkIndex = 0;
         int32_t chunkCount = 0;
         int64_t totalSize = 0;
+
+        // Custom sabers are sent in chunks too, see SubmitSaber in requests.proto
+        std::string saberGuid;
     };
 
     struct Response {
@@ -360,6 +365,12 @@ namespace TA {
         std::string permissionPermissions;
         std::vector<LeaderboardEntry> leaderboardEntries;
         int32_t remainingAttempts = -1;
+
+        // SubmitSaber: complete once the server has the saber, either from this upload or from an earlier one
+        std::string saberGuid;
+        bool saberComplete = false;
+        // Where the stored saber can be downloaded, e.g. https://host/api/sabers/{guid}
+        std::string saberDownloadUrl;
     };
 
     struct Event {

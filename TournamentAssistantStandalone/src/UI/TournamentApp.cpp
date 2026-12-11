@@ -1,6 +1,7 @@
 #include "TA/UI/TournamentApp.hpp"
 
 #include "TA/Client.hpp"
+#include "TA/SaberSharing.hpp"
 #include "TA/UI/Theme.hpp"
 #include "main.hpp"
 
@@ -86,6 +87,8 @@ namespace TA::UI {
                 BuildHeader(),
                 pages,
                 BuildPromptModal(),
+                // last, so it covers everything else including a coordinator's prompt
+                BuildSaberConsentModal(),
             },
         }))->Use();
     }
@@ -119,6 +122,8 @@ namespace TA::UI {
         snapshot.signInCode = client.pairingCode();
         snapshot.prompt = client.activePrompt();
         snapshot.activeSong = client.activeSong();
+        snapshot.askSaberConsent = SaberSharing::consentNeeded();
+        snapshot.sharingSabers = SaberSharing::enabled();
         return client.inTournament() ? BuildInTournament(std::move(snapshot)) : BuildOutsideTournament(std::move(snapshot));
     }
 

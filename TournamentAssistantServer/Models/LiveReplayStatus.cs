@@ -19,6 +19,10 @@ namespace TournamentAssistantServer.Models
         public long ClientStartTimeUnixMs { get; set; }
         public long ServerStartTimeUnixMs { get; set; }
         public string GameSessionId { get; set; }
+        // The shared custom saber, when the player chose to share one. Null otherwise.
+        public string SaberGuid { get; set; }
+        public string SaberDownloadUrl { get; set; }
+        public string SaberFileName { get; set; }
         public LiveReplayPlayer Player { get; set; }
         public LiveReplayBeatmap Beatmap { get; set; }
         public LiveReplayMetadata ReplayMetadata { get; set; }

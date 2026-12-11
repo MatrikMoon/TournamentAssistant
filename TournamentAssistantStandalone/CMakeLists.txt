@@ -12,6 +12,7 @@ set(SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set(INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
 set(REACTIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/reactive)
 set(YOGA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/yoga)
+set(WSLAY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor/wslay)
 
 add_compile_options(-frtti -fexceptions -fvisibility=hidden -fPIE -fPIC)
 # Reactive props are designated initializers in any order, like the C# object initializers they mirror
@@ -83,6 +84,20 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${REACTIVE_DIR}/src)
 # Yoga, Reactive's flexbox engine, built as a static lib and linked in
 add_subdirectory(${YOGA_DIR}/yoga ${CMAKE_CURRENT_BINARY_DIR}/yoga)
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE yogacore)
+
+# wslay, the WebSocket framing for the connection to the TA server, built as a static lib and linked in.
+# Its upstream build only generates wslayver.h and config.h; the one is checked in and the other replaced by these defines
+add_library(ta_wslay STATIC
+        ${WSLAY_DIR}/lib/wslay_event.c
+        ${WSLAY_DIR}/lib/wslay_frame.c
+        ${WSLAY_DIR}/lib/wslay_net.c
+        ${WSLAY_DIR}/lib/wslay_queue.c
+        ${WSLAY_DIR}/lib/wslay_stack.c
+)
+set_target_properties(ta_wslay PROPERTIES C_STANDARD 99)
+target_compile_definitions(ta_wslay PRIVATE HAVE_ARPA_INET_H HAVE_NETINET_IN_H)
+target_include_directories(ta_wslay PUBLIC ${WSLAY_DIR}/lib/includes)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ta_wslay)
 
 # Reactive's resource bundle, embedded as _binary_reactive_bundle_start/_end
 set(REACTIVE_BUNDLE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/binaryAssets/reactive.bundle.o)

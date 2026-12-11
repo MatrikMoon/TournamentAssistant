@@ -1,12 +1,18 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
-using System.Net.Security;
 using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
+using TournamentAssistantShared.Models.Packets;
+using TournamentAssistantShared.Utilities;
 
 namespace TournamentAssistantShared.Sockets
 {
+    // Talks to the server's WebSocket endpoint (the one the coordinator panels use): one binary
+    // message is one protobuf Packet, with no "moon" header. The WebSocket itself is our vendored
+    // copy of websocket-sharp, see WebSocketSharp/VENDORED.md
     public class Client
     {
         public event Func<PacketWrapper, Task> PacketReceived;
@@ -14,187 +20,205 @@ namespace TournamentAssistantShared.Sockets
         public event Func<Task> ServerFailedToConnect;
         public event Func<Task> ServerDisconnected;
 
-        private int port;
-        private string endpoint;
-        private ConnectedUser player;
+        private readonly string endpoint;
+        private readonly int port;
+        private readonly bool insecureSkipCertificateValidation;
 
-        public bool Connected
-        {
-            get
-            {
-                return player?.socket?.Connected ?? false;
-            }
-        }
+        private WebSocketSharp.WebSocket websocket;
+        private volatile bool opened;
+        private volatile bool shutdownRequested;
+        private int disconnectRaised;
 
-        public Client(string endpoint, int port)
+        // The server sees one packet at a time from us, so we send one at a time too
+        private readonly SemaphoreSlim writeSemaphore = new SemaphoreSlim(1, 1);
+
+        // Packets are handed to PacketReceived in the order they arrived, and the next one waits
+        // until the previous handler has finished, like the old raw receive loop did
+        private readonly object receiveLock = new object();
+        private readonly Queue<byte[]> receiveQueue = new Queue<byte[]>();
+        private bool dispatching;
+
+        public bool Connected => !shutdownRequested && websocket?.ReadyState == WebSocketSharp.WebSocketState.Open;
+
+        // insecureSkipCertificateValidation accepts any server certificate. It exists only so
+        // MockClientConsole can test against a local self-signed server, and must never be set by the plugin
+        public Client(string endpoint, int port, bool insecureSkipCertificateValidation = false)
         {
             this.endpoint = endpoint;
             this.port = port;
-
-            player = new ConnectedUser();
+            this.insecureSkipCertificateValidation = insecureSkipCertificateValidation;
         }
 
         public async Task Start()
         {
-            if (!IPAddress.TryParse(endpoint, out var ipAddress))
-            {
-                // If we want to default to ipv4, we should uncomment the following line. I'm leaving it
-                // as it is now so we can test ipv6/ipv4 mix stability
-                // IPAddress ipAddress = ipHostInfo.AddressList.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork);
-                IPHostEntry ipHostInfo = Dns.GetHostEntry(endpoint);
-                ipAddress = ipHostInfo.AddressList[0];
-            }
-
-            IPEndPoint remoteEP = new IPEndPoint(ipAddress, port);
-
-            player.socket = new Socket(ipAddress.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-
+            WebSocketSharp.WebSocket ws = null;
             try
             {
-                // Try to connect to the server
-                await player.socket.ConnectAsync(remoteEP);
-                var client = player.socket;
+                ws = new WebSocketSharp.WebSocket(BuildUrl(endpoint, port));
 
-                // Try to authenticate with SSL
-                player.sslStream = new SslStream(new NetworkStream(client, ownsSocket: true));
-                player.sslStream.AuthenticateAsClient(endpoint);
+                // websocket-sharp writes its own log to the console, send it to ours instead. Failures it
+                // logs also surface through our events, so it only needs to be visible in debug builds
+                ws.Log.Output = (data, _) => Logger.Debug($"WebSocket ({data.Level}): {data.Message}");
 
-                ReceiveLoop();
+                if (insecureSkipCertificateValidation)
+                {
+                    ws.SslConfiguration.ServerCertificateValidationCallback = (_, __, ___, ____) => true;
+                }
 
-                // Signal Connection complete
-                if (ServerConnected != null) await ServerConnected.Invoke();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Shutdown() called while connecting
+                ws.OnOpen += (_, __) => opened = true;
+                ws.OnMessage += WebSocket_OnMessage;
+                ws.OnError += (_, e) => Logger.Debug($"WebSocket error: {e.Message} {e.Exception}");
+                ws.OnClose += WebSocket_OnClose;
+
+                websocket = ws;
+
+                // Connect() blocks through DNS, TCP, TLS and the HTTP upgrade, so keep it off the caller's thread
+                await Task.Run(() => ws.Connect());
             }
             catch (Exception e)
             {
                 Logger.Debug(e.ToString());
-
-                if (ServerFailedToConnect != null) await ServerFailedToConnect.Invoke();
             }
+
+            if (shutdownRequested)
+            {
+                // Shutdown() called while connecting
+                ws?.CloseAsync();
+                return;
+            }
+
+            if (!opened)
+            {
+                if (ServerFailedToConnect != null) await ServerFailedToConnect.Invoke();
+                return;
+            }
+
+            if (ServerConnected != null) await ServerConnected.Invoke();
         }
 
-        private async void ReceiveLoop()
+        private static string BuildUrl(string endpoint, int port)
         {
-            try
+            var host = endpoint;
+            if (IPAddress.TryParse(endpoint, out var address) && address.AddressFamily == AddressFamily.InterNetworkV6)
             {
-                // Begin receiving the data from the remote device.  
-                while (Connected)
+                host = $"[{endpoint}]";
+            }
+            return $"wss://{host}:{port}/";
+        }
+
+        private void WebSocket_OnMessage(object sender, WebSocketSharp.MessageEventArgs e)
+        {
+            if (!e.IsBinary) return;
+
+            lock (receiveLock)
+            {
+                if (shutdownRequested) return;
+
+                receiveQueue.Enqueue(e.RawData);
+                if (dispatching) return;
+                dispatching = true;
+            }
+
+            Task.Run(DispatchReceivedPackets);
+        }
+
+        private async Task DispatchReceivedPackets()
+        {
+            while (true)
+            {
+                byte[] data;
+                lock (receiveLock)
                 {
-                    var bytesRead = await player.sslStream.ReadAsync(player.buffer, 0, ConnectedUser.BUFFER_SIZE);
-                    if (bytesRead > 0)
+                    if (receiveQueue.Count == 0)
                     {
-                        var currentBytes = new byte[bytesRead];
-                        Buffer.BlockCopy(player.buffer, 0, currentBytes, 0, bytesRead);
-
-                        player.accumulatedBytes.AddRange(currentBytes);
-                        if (player.accumulatedBytes.Count >= PacketWrapper.packetHeaderSize)
-                        {
-                            // If we're not at the start of a packet, increment our position until we are, or we run out of bytes
-                            var accumulatedBytes = player.accumulatedBytes.ToArray();
-                            while (accumulatedBytes.Length >= PacketWrapper.packetHeaderSize && !PacketWrapper.StreamIsAtPacket(accumulatedBytes))
-                            {
-                                player.accumulatedBytes.RemoveAt(0);
-                                accumulatedBytes = player.accumulatedBytes.ToArray();
-                            }
-
-                            if (accumulatedBytes.Length >= PacketWrapper.packetHeaderSize && PacketWrapper.StreamIsAtPacket(accumulatedBytes))
-                            {
-                                var declaredSize = BitConverter.ToInt32(accumulatedBytes, 4);
-                                if (declaredSize < 0 || declaredSize > PacketWrapper.maxPayloadSize)
-                                    throw new InvalidDataException($"Incoming packet declares invalid payload size {declaredSize}");
-                            }
-
-                            while (accumulatedBytes.Length >= PacketWrapper.packetHeaderSize && PacketWrapper.PotentiallyValidPacket(accumulatedBytes))
-                            {
-                                PacketWrapper readPacket = null;
-                                try
-                                {
-                                    readPacket = PacketWrapper.FromBytes(accumulatedBytes);
-                                    await PacketReceived?.Invoke(readPacket);
-                                }
-                                catch (Exception e)
-                                {
-                                    Logger.Error(e.Message);
-                                    Logger.Error(e.StackTrace);
-                                }
-
-                                // Remove the bytes which we've already used from the accumulated List
-                                // If the packet failed to parse, skip the header so that the rest of the packet is consumed by the above vailidity check on the next run
-                                player.accumulatedBytes.RemoveRange(0, readPacket?.Size ?? PacketWrapper.packetHeaderSize);
-                                accumulatedBytes = player.accumulatedBytes.ToArray();
-                            }
-                        }
+                        dispatching = false;
+                        return;
                     }
-                    else if (bytesRead == 0) throw new Exception("Client: connection ended gracefully");
+                    data = receiveQueue.Dequeue();
                 }
-            }
-            catch (ObjectDisposedException)
-            {
-                await ServerDisconnected_Internal();
-            }
-            catch (IOException e)
-            {
-                // 995 is the abort error code, which happens when Shutdown() is called before reaching the receive loop. This used to
-                // instead manifest as a 0 byte read result, but that seems to no longer be the case after async refactoring
-                if ((e.InnerException is SocketException se) && se.ErrorCode != 995)
+
+                try
                 {
-                    Logger.Debug(se.ToString());
+                    var packet = new PacketWrapper(data.ProtoDeserialize<Packet>());
+                    var handler = PacketReceived?.Invoke(packet);
+                    if (handler != null) await handler;
                 }
-                else if (e.InnerException is SocketException)
+                catch (Exception e)
                 {
-                    Logger.Debug("Client: connection ended gracefully");
-                }
-                else
-                {
-                    Logger.Error("Unhandled error:");
                     Logger.Error(e.Message);
                     Logger.Error(e.StackTrace);
                 }
-                await ServerDisconnected_Internal();
             }
-            catch (Exception e)
-            {
-                Logger.Debug(e.ToString());
-                await ServerDisconnected_Internal();
-            }
+        }
+
+        private void WebSocket_OnClose(object sender, WebSocketSharp.CloseEventArgs e)
+        {
+            // A failed connection attempt closes too, but that's reported by Start() as ServerFailedToConnect
+            if (!opened) return;
+
+            Logger.Debug($"Client: connection closed ({e.Code} {e.Reason})");
+            _ = ServerDisconnected_Internal();
         }
 
         public async Task Send(PacketWrapper packet)
         {
-            var data = packet.ToBytes();
+            var data = packet.Payload.ProtoSerialize();
 
-            // SslStream throws if two writes overlap (for example the heartbeat and a score update),
-            // so wait for any previous write to finish first. The server does the same thing
-            await player.writeSemaphore.WaitAsync();
+            await writeSemaphore.WaitAsync();
             try
             {
-                await player.sslStream.WriteAsync(data, 0, data.Length);
-            }
-            catch (SocketException)
-            {
-                _ = ServerDisconnected_Internal();
+                var ws = websocket;
+                if (ws == null || !Connected)
+                {
+                    throw new IOException("Client: not connected");
+                }
 
-                throw; // Ancestor functions will handle this and likely reset the connection
+                var sendCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                ws.SendAsync(data, sent => sendCompleted.TrySetResult(sent));
+
+                if (!await sendCompleted.Task)
+                {
+                    _ = ServerDisconnected_Internal();
+
+                    // Ancestor functions will handle this and likely reset the connection
+                    throw new IOException("Client: send failed");
+                }
+            }
+            catch (InvalidOperationException e)
+            {
+                // The connection closed between our check and the send
+                throw new IOException("Client: not connected", e);
             }
             finally
             {
-                player.writeSemaphore.Release();
+                writeSemaphore.Release();
             }
         }
 
         private async Task ServerDisconnected_Internal()
         {
+            // The close event and a failed send can both get here, only report the disconnect once
+            if (Interlocked.Exchange(ref disconnectRaised, 1) != 0) return;
+
             Shutdown();
             if (ServerDisconnected != null) await ServerDisconnected.Invoke();
         }
 
         public void Shutdown()
         {
-            player.sslStream?.Dispose();
-            player.socket?.Close();
+            shutdownRequested = true;
+
+            // Giving up on a connection that hasn't opened yet isn't a disconnect, the old client
+            // stayed quiet in that case too
+            if (!opened) Interlocked.Exchange(ref disconnectRaised, 1);
+
+            lock (receiveLock)
+            {
+                receiveQueue.Clear();
+            }
+
+            // CloseAsync, because Close() waits up to five seconds for the server to answer
+            websocket?.CloseAsync();
         }
     }
 }

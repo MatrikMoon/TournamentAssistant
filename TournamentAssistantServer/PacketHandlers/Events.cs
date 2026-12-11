@@ -2345,7 +2345,7 @@ namespace TournamentAssistantServer.PacketHandlers
             var addServer = packet.Request.add_server;
 
             //To add a server to the master list, we'll need to be sure we can connect to it first. If not, we'll tell the requester why.
-            var newConnection = new TAClient(addServer.Server.Address, addServer.Server.Port);
+            var newConnection = new TAClient(addServer.Server.Address, addServer.Server.WebsocketPort);
 
             //If we've been provided with a token to use, use it
             if (!string.IsNullOrWhiteSpace(addServer.AuthToken))

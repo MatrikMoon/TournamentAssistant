@@ -11,8 +11,12 @@
     <AssemblyName>TournamentAssistant</AssemblyName>
     <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
-    <LocalRefsDir Condition="Exists('..\Refs')">..\Refs</LocalRefsDir>
-    <BeatSaberDir>$(LocalRefsDir)</BeatSaberDir>
+    <!-- The Beat Saber version to build for, one of SupportedGameVersions further down. Pick it with
+         -p:GameVersion=1.42.0, or for Visual Studio put <GameVersion>1.42.0</GameVersion> in TournamentAssistant.csproj.user.
+         Reference assemblies are read from BeatSaberDir (a game install, or a folder with its Beat Saber_Data\Managed,
+         Libs and Plugins), set the same way, e.g. <BeatSaberDir>O:\BSManager\BSInstances\$(GameVersion)</BeatSaberDir>.
+         Without one, ..\Refs\<GameVersion> (or ..\Refs) is used if it exists. -->
+    <GameVersion Condition="'$(GameVersion)' == ''">1.29.1</GameVersion>
     <TargetFrameworkProfile />
     <NuGetPackageImportStamp>
     </NuGetPackageImportStamp>
@@ -61,14 +65,6 @@
       <SpecificVersion>False</SpecificVersion>
       <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\Colors.dll</HintPath>
       <Private>False</Private>
-    </Reference>
-    <Reference Include="CustomNotes">
-      <HintPath>$(BeatSaberDir)\Plugins\CustomNotes.dll</HintPath>
-      <Private>False</Private>
-      <SpecificVersion>False</SpecificVersion>
-    </Reference>
-    <Reference Include="Fleck, Version=1.2.0.0, Culture=neutral, processorArchitecture=MSIL">
-      <HintPath>..\packages\Fleck.1.2.0\lib\net45\Fleck.dll</HintPath>
     </Reference>
     <Reference Include="GameplayCore, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
@@ -123,11 +119,6 @@
     <Reference Include="Newtonsoft.Json, Version=12.0.0.0, Culture=neutral, PublicKeyToken=30ad4fe6b2a6aeed, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
       <HintPath>$(BeatSaberDir)\Libs\Newtonsoft.Json.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="Polyglot, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
-      <SpecificVersion>False</SpecificVersion>
-      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\Polyglot.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="SongCore, Version=3.9.5.0, Culture=neutral, processorArchitecture=MSIL">
@@ -248,11 +239,91 @@
       <Private>False</Private>
     </Reference>
   </ItemGroup>
+  <ItemGroup Condition="'$(GameVersion)' == '1.29.1'">
+    <Reference Include="CustomNotes">
+      <HintPath>$(BeatSaberDir)\Plugins\CustomNotes.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+  </ItemGroup>
+  <!-- Game assemblies that were split out or renamed in a later game version -->
+  <ItemGroup Condition="!$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.39.1'))">
+    <Reference Include="Polyglot, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\Polyglot.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.34.2'))">
+    <Reference Include="AdditionalContentModel.Interfaces">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\AdditionalContentModel.Interfaces.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="BGLib.AppFlow">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\BGLib.AppFlow.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="BGLib.UnityExtension">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\BGLib.UnityExtension.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="PlatformUserModel">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\PlatformUserModel.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.39.1'))">
+    <Reference Include="BeatSaber.ViewSystem">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\BeatSaber.ViewSystem.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="BGLib.Polyglot">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\BGLib.Polyglot.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="DataModels">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\DataModels.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="Interactable">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\Interactable.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="MediaLoader">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\MediaLoader.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="MenuLightPreset">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\MenuLightPreset.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="MenuSystem">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\MenuSystem.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+    <Reference Include="SegmentedControl">
+      <HintPath>$(BeatSaberDir)\Beat Saber_Data\Managed\SegmentedControl.dll</HintPath>
+      <Private>False</Private>
+      <SpecificVersion>False</SpecificVersion>
+    </Reference>
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="UI\ViewControllers\Prompt.cs" />
     <Compile Include="UI\ViewControllers\UpdatePrompt.cs" />
     <Compile Include="UnityUtilities\AntiFail.cs" />
     <Compile Include="UnityUtilities\AntiPause.cs" />
+    <Compile Include="Behaviors\SharedCoroutineStarter.cs" />
     <Compile Include="Behaviors\FloatingScoreScreen.cs" />
     <Compile Include="Behaviors\ScoreMonitor.cs" />
     <Compile Include="Behaviors\ReplayStreamer.cs" />
@@ -304,10 +375,21 @@
     <Compile Include="Utilities\SongDownloader.cs" />
     <Compile Include="UI\FlowCoordinators\ModeSelectionCoordinator.cs" />
     <Compile Include="Utilities\SongUtils.cs" />
+    <Compile Include="Utilities\SongUtils.BeatmapLevel.cs" />
+    <Compile Include="Utilities\SongUtils.PreviewBeatmapLevel.cs" />
     <Compile Include="Utilities\Updater.cs" />
+    <Compile Include="Utilities\SaberSharing.cs" />
+    <Compile Include="UI\SaberSharingUI.cs" />
+    <Compile Include="UI\SaberConsentScreen.cs" />
+    <Compile Include="UI\ViewControllers\SaberConsent.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="manifest.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="UI\ViewControllers\SaberConsent.bsml">
+      <DependentUpon>SaberConsent.cs</DependentUpon>
+    </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="UI\ViewControllers\CustomLeaderboard.bsml">
@@ -406,6 +488,45 @@
     </EmbeddedResource>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- Everything that depends on GameVersion is set from here on: Microsoft.CSharp.targets imports
+       TournamentAssistant.csproj.user, so a GameVersion or BeatSaberDir set there is already in place -->
+  <PropertyGroup>
+    <SupportedGameVersions>1.29.1;1.34.2;1.39.1;1.40.8;1.41.1;1.42.0</SupportedGameVersions>
+    <LocalRefsDir Condition="'$(LocalRefsDir)' == '' and Exists('..\Refs\$(GameVersion)')">..\Refs\$(GameVersion)</LocalRefsDir>
+    <LocalRefsDir Condition="'$(LocalRefsDir)' == '' and Exists('..\Refs')">..\Refs</LocalRefsDir>
+    <BeatSaberDir Condition="'$(BeatSaberDir)' == ''">$(LocalRefsDir)</BeatSaberDir>
+    <!-- Set to false to build without copying the plugin into $(BeatSaberDir)\Plugins -->
+    <CopyPluginToGame Condition="'$(CopyPluginToGame)' == ''">true</CopyPluginToGame>
+  </PropertyGroup>
+  <!-- One cumulative symbol per supported game version, like Unity's UNITY_2021_3_OR_NEWER: code for a
+       change the game made in version X goes behind #if BS_X_OR_NEWER. Supporting a new game version means
+       adding it to SupportedGameVersions, adding its line here, and its references above if it needs new ones -->
+  <PropertyGroup>
+    <DefineConstants Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.34.2'))">$(DefineConstants);BS_1_34_2_OR_NEWER</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.39.1'))">$(DefineConstants);BS_1_39_1_OR_NEWER</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.40.8'))">$(DefineConstants);BS_1_40_8_OR_NEWER</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.41.1'))">$(DefineConstants);BS_1_41_1_OR_NEWER</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(GameVersion)', '1.42.0'))">$(DefineConstants);BS_1_42_0_OR_NEWER</DefineConstants>
+  </PropertyGroup>
+  <Target Name="CheckGameVersion" BeforeTargets="PrepareForBuild">
+    <Error Condition="!$([System.String]::new(';$(SupportedGameVersions);').Contains(';$(GameVersion);'))" Text="GameVersion '$(GameVersion)' isn't supported. Supported versions: $(SupportedGameVersions)" />
+    <Error Condition="'$(BeatSaberDir)' == '' or !Exists('$(BeatSaberDir)\Beat Saber_Data\Managed')" Text="No reference assemblies for Beat Saber $(GameVersion): set BeatSaberDir (currently '$(BeatSaberDir)') to that version's game folder, e.g. -p:BeatSaberDir=O:\BSManager\BSInstances\$(GameVersion)" />
+    <Message Importance="High" Text="Building TournamentAssistant for Beat Saber $(GameVersion) against $(BeatSaberDir)" />
+  </Target>
+  <!-- manifest.json carries the game version, so embed a copy with this build's GameVersion -->
+  <Target Name="EmbedVersionedManifest" AfterTargets="PrepareForBuild">
+    <PropertyGroup>
+      <_VersionedManifest>$(IntermediateOutputPath)manifest.json</_VersionedManifest>
+      <_ManifestText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\manifest.json'))</_ManifestText>
+      <_ManifestText>$([System.Text.RegularExpressions.Regex]::Replace('$(_ManifestText)', '"gameVersion"\s*:\s*"[^"]*"', '"gameVersion": "$(GameVersion)"'))</_ManifestText>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_VersionedManifest)" Lines="$([MSBuild]::Escape('$(_ManifestText)'))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EmbeddedResource Remove="manifest.json" />
+      <EmbeddedResource Include="$(_VersionedManifest)" LogicalName="$(RootNamespace).manifest.json" />
+      <FileWrites Include="$(_VersionedManifest)" />
+    </ItemGroup>
+  </Target>
   <Import Project="..\packages\ILRepack.Lib.MSBuild.Task.2.0.29\build\ILRepack.Lib.MSBuild.Task.targets" Condition="Exists('..\packages\ILRepack.Lib.MSBuild.Task.2.0.29\build\ILRepack.Lib.MSBuild.Task.targets')" />
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <PropertyGroup>
@@ -413,9 +534,15 @@
     </PropertyGroup>
     <Error Condition="!Exists('..\packages\ILRepack.Lib.MSBuild.Task.2.0.29\build\ILRepack.Lib.MSBuild.Task.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\ILRepack.Lib.MSBuild.Task.2.0.29\build\ILRepack.Lib.MSBuild.Task.targets'))" />
   </Target>
-  <Target Name="CopyOutputToDestinationFolder" AfterTargets="ILRepack">
+  <Target Name="CopyOutputToDestinationFolder" AfterTargets="ILRepack" Condition="'$(CopyPluginToGame)' == 'true'">
     <Message Importance="High" Text="Copying $(TargetFileName) to $(BeatSaberDir)\Plugins\..." />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(BeatSaberDir)\Plugins\" />
     <Message Importance="High" Text="Done!" />
+  </Target>
+  <!-- Optional: -p:PluginArtifactsDir=<folder> also copies the plugin there as TournamentAssistant_<GameVersion>.dll,
+       the name the updater downloads -->
+  <Target Name="CopyVersionedPlugin" AfterTargets="ILRepacker" Condition="'$(PluginArtifactsDir)' != ''">
+    <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFiles="$(PluginArtifactsDir)\$(AssemblyName)_$(GameVersion).dll" />
+    <Message Importance="High" Text="Plugin for Beat Saber $(GameVersion): $(PluginArtifactsDir)\$(AssemblyName)_$(GameVersion).dll" />
   </Target>
 </Project>

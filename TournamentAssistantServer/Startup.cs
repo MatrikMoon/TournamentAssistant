@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Builder;
+﻿using System;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
@@ -148,12 +149,12 @@ namespace TournamentAssistantServer
             // TODO: remove
             app.UseDeveloperExceptionPage();
 
-            // When TLS terminates at a reverse proxy, Kestrel intentionally listens over HTTP
-            // and must not redirect the proxy back to its internal endpoint.
-            if (server.GetApiCertificate() != null)
-            {
-                app.UseHttpsRedirection();
-            }
+            // Everything is on one port. Websocket upgrades (the game/website clients and the live-replay
+            // viewers) are taken by WebSocketRoutingMiddleware before routing; every other request falls
+            // through to MVC. TLS is terminated by the reverse proxy, so Kestrel speaks plain http/ws and
+            // there is no HTTPS redirect to send the proxy back to itself.
+            app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) });
+            app.UseMiddleware<WebSocketRoutingMiddleware>();
 
             app.UseRouting();
 
