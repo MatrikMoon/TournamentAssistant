@@ -340,7 +340,7 @@ if (-not $SkipPcvr) {
     $pcvrArguments = @(
         "-NoLogo", "-NoProfile", "-File", (Join-Path $repoRoot "build-all-versions.ps1"),
         "-RepoRoot", $repoRoot,
-        "-SkipUi", "-NoMerge", "-UseDeploymentSettings",
+        "-SkipUi", "-UseDeploymentSettings",
         "-GameVersion", $PcvrGameVersion,
         "-PluginVersion", $Version,
         "-OutputDirectory", (Join-Path $artifactDir "PCVR"),
