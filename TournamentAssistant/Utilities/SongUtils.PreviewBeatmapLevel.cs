@@ -40,32 +40,10 @@ namespace TournamentAssistant.Utilities
                 .OrderBy(x => x.difficulty)
                 .ToArray();
 
-            var ret = availableMaps.FirstOrDefault(x => x.difficulty == difficulty);
-            ret = ret is not CustomDifficultyBeatmap || HasRequirements(ret) ? ret : null;
-
-            ret ??= GetLowerDifficulty(availableMaps, difficulty, desiredCharacteristic);
-            ret ??= GetHigherDifficulty(availableMaps, difficulty, desiredCharacteristic);
-
-            if (ret == null)
-            {
-                throw new InvalidOperationException($"No selectable beatmap found for characteristic '{desiredCharacteristic.serializedName}' near difficulty '{difficulty}'.");
-            }
-
-            return ret;
-        }
-
-        // Returns the next-lowest difficulty to the one provided
-        private static IDifficultyBeatmap GetLowerDifficulty(IDifficultyBeatmap[] availableMaps, BeatmapDifficulty difficulty, BeatmapCharacteristicSO characteristic)
-        {
-            var ret = availableMaps.TakeWhile(x => x.difficulty < difficulty).LastOrDefault();
-            return ret is not CustomDifficultyBeatmap || HasRequirements(ret) ? ret : null;
-        }
-
-        // Returns the next-highest difficulty to the one provided
-        private static IDifficultyBeatmap GetHigherDifficulty(IDifficultyBeatmap[] availableMaps, BeatmapDifficulty difficulty, BeatmapCharacteristicSO characteristic)
-        {
-            var ret = availableMaps.SkipWhile(x => x.difficulty < difficulty).FirstOrDefault();
-            return ret is not CustomDifficultyBeatmap || HasRequirements(ret) ? ret : null;
+            var playableMaps = availableMaps.Where(map => map is not CustomDifficultyBeatmap || HasRequirements(map)).ToArray();
+            var choices = playableMaps.Length > 0 ? playableMaps : availableMaps;
+            var index = Array.FindLastIndex(choices, map => map.difficulty <= difficulty);
+            return choices[Math.Max(0, index)];
         }
 
         public static void RefreshLoadedSongs()
@@ -109,7 +87,7 @@ namespace TournamentAssistant.Utilities
 
         public static bool HasRequirements(IDifficultyBeatmap map)
         {
-            var extras = Collections.RetrieveExtraSongData(map.level.levelID);
+            var extras = Collections.RetrieveExtraSongData(Collections.hashForLevelID(map.level.levelID));
             var characteristic = map.parentDifficultyBeatmapSet.beatmapCharacteristic;
             var requirements = extras?._difficulties
                 .FirstOrDefault(x => (x._beatmapCharacteristicName == characteristic.serializedName || x._beatmapCharacteristicName == characteristic.characteristicNameLocalizationKey) && x._difficulty == map.difficulty)

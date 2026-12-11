@@ -436,7 +436,7 @@ namespace TournamentAssistant.UI.ViewControllers
 #endif
             _playerDataModel.playerData.SetLastSelectedBeatmapCharacteristic(characteristic);
 #if BS_1_40_8_OR_NEWER
-            var extraData = Collections.GetCustomLevelSongData(Collections.GetCustomLevelHash(_selectedLevel.levelID));
+            var extraData = Collections.GetCustomLevelSongData(_selectedLevel.levelID);
 #else
             var extraData = Collections.RetrieveExtraSongData(Collections.hashForLevelID(_selectedLevel.levelID));
 #endif
@@ -470,10 +470,15 @@ namespace TournamentAssistant.UI.ViewControllers
             var characteristic = _playerDataModel.playerData.lastSelectedBeatmapCharacteristic;
             var difficulty = _availableDifficulties[index];
 #if BS_1_39_1_OR_NEWER
-            _selectedKey = new BeatmapKey(_selectedLevel.levelID, characteristic, difficulty);
+            var key = new BeatmapKey(_selectedLevel.levelID, characteristic, difficulty);
+            _selectedKey = key;
+            var canPlay = !key.levelId.StartsWith("custom_level_") || SongUtils.HasRequirements(key);
 #else
             _selectedDifficultyBeatmap = _selectedLevel.beatmapLevelData.GetDifficultyBeatmap(characteristic, difficulty);
+            var canPlay = _selectedDifficultyBeatmap is not CustomDifficultyBeatmap || SongUtils.HasRequirements(_selectedDifficultyBeatmap);
 #endif
+            playButton.interactable = canPlay;
+            practiceButton.interactable = canPlay;
             _playerDataModel.playerData.SetLastSelectedBeatmapDifficulty(difficulty);
             UpdateContent();
 #if BS_1_39_1_OR_NEWER
