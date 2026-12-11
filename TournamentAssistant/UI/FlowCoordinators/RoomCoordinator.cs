@@ -623,20 +623,13 @@ namespace TournamentAssistant.UI.FlowCoordinators
                     _resultsViewController.Init(results, transformedMap, map, false, highScore);
 #endif
                     _resultsViewController.GetField<Button>("_restartButton").gameObject.SetActive(false);
-#if BS_1_39_1_OR_NEWER
-                    // TODO: the 1.39.1+ branches still hide the continue button here and never go back to waiting for the
-                    // coordinator below. That's the flow from before master's acde2657, not a game version difference
-                    _resultsViewController.GetField<Button>("_continueButton").gameObject.SetActive(false);
-#endif
                     _resultsViewController.continueButtonPressedEvent += ResultsViewController_continueButtonPressedEvent;
                     PresentViewController(_resultsViewController, immediately: true);
                 }
-#if !BS_1_39_1_OR_NEWER
                 else if (!Client.StateManager.GetMatches(Client.SelectedTournament).ContainsMatch(Match))
                 {
                     SwitchToWaitingForCoordinatorMode();
                 }
-#endif
             }
             else
             {
