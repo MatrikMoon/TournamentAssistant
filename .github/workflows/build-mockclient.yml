@@ -33,6 +33,9 @@ jobs:
             os: windows-2022
 
     runs-on: ${{ matrix.os }}
+    # A failing macOS build does not fail the run. That does not help when GitHub has no macOS runner free:
+    # it cancels the job after 15 minutes and the run is still marked failed, though the bundle is made.
+    continue-on-error: ${{ matrix.platform == 'macos' }}
 
     steps:
       - name: Check out repository
@@ -145,6 +148,7 @@ jobs:
   collect:
     name: Collect MockClient binaries
     needs: build
+    if: ${{ !cancelled() }} # Still bundle Linux and Windows when macOS did not build.
     runs-on: ubuntu-22.04
 
     steps:
@@ -159,8 +163,8 @@ jobs:
         shell: bash
         run: |
           test -f MockClient/MockClient.AppImage
-          test -f MockClient/MockClient
           test -f MockClient/MockClient.exe
+          test -f MockClient/MockClient || echo "::warning::The macOS binary is missing from this bundle: its build did not run or failed."
 
       - name: Upload combined artifact
         uses: actions/upload-artifact@v7
