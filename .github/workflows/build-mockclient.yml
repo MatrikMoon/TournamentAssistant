@@ -1,11 +1,21 @@
 name: Build MockClient
 
-# Built on demand and by release.yml.
+# Built on demand and by release.yml. Releases leave the macOS binary out (skip-macos): GitHub often has no
+# macOS runner free, cancels the job after 15 minutes, and that marks the whole release failed.
 
 on:
   workflow_dispatch:
+    inputs:
+      skip-macos:
+        description: "Leave out the macOS build"
+        type: boolean
+        default: false
   workflow_call: # From release.yml.
     inputs:
+      skip-macos:
+        description: Leave out the macOS build
+        type: boolean
+        default: false
       ref:
         description: Commit to build
         type: string
@@ -24,13 +34,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux
-            os: ubuntu-22.04
-          - platform: macos
-            os: macos-15
-          - platform: windows
-            os: windows-2022
+        include: >-
+          ${{ fromJSON(inputs.skip-macos
+              && '[{"platform":"linux","os":"ubuntu-22.04"},{"platform":"windows","os":"windows-2022"}]'
+              || '[{"platform":"linux","os":"ubuntu-22.04"},{"platform":"macos","os":"macos-15"},{"platform":"windows","os":"windows-2022"}]') }}
 
     runs-on: ${{ matrix.os }}
     # A failing macOS build does not fail the run. That does not help when GitHub has no macOS runner free:
@@ -161,10 +168,14 @@ jobs:
 
       - name: Verify collected files
         shell: bash
+        env:
+          SKIP_MACOS: ${{ inputs.skip-macos }}
         run: |
           test -f MockClient/MockClient.AppImage
           test -f MockClient/MockClient.exe
-          test -f MockClient/MockClient || echo "::warning::The macOS binary is missing from this bundle: its build did not run or failed."
+          if [ "$SKIP_MACOS" != "true" ] && [ ! -f MockClient/MockClient ]; then
+            echo "::warning::The macOS binary is missing from this bundle: its build did not run or failed."
+          fi
 
       - name: Upload combined artifact
         uses: actions/upload-artifact@v7

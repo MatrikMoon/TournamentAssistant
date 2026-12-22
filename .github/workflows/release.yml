@@ -138,3 +138,4 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       versions: ${{ needs.prepare.outputs.versions }}
+      skip-macos: true # Run "Build MockClient" by hand for a macOS binary.
