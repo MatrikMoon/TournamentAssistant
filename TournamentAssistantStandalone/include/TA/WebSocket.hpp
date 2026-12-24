@@ -16,8 +16,8 @@ namespace TA {
     // with the certificate and host name checked, and the frames are done by the vendored wslay (see vendor/README.md).
     // We write only the HTTP upgrade request and check the server's answer to it.
     //
-    // Every message we send is one unfragmented binary frame, whatever its size: Fleck 1.2.0, the server's
-    // WebSocket library, mishandles a control frame that arrives in the middle of a fragmented message.
+    // Every message we send is one unfragmented binary frame, whatever its size: Fleck 1.2.0, which older servers
+    // ran on, mishandles a control frame that arrives in the middle of a fragmented message.
     // Pings from the server are answered with pongs while receive() is being called.
     //
     // open() and close() must not run at the same time as send() or receive(). send() and receive() can run

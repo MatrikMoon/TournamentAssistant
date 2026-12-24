@@ -163,7 +163,7 @@ namespace TournamentAssistantShared.Sockets.WebSocketSharp
       _emptyBytes = new byte[0];
       _maxRetryCountForConnect = 10;
 
-      // TA: was 1016. Fleck 1.2.0 (our server) mixes up a control frame (such as
+      // TA: was 1016. Fleck 1.2.0 (older servers) mixes up a control frame (such as
       // the pong we send while a fragmented message is going out) with the
       // fragments around it, so we never fragment: every message is one frame
       FragmentLength = Int32.MaxValue - 14;

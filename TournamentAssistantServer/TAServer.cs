@@ -93,7 +93,7 @@ namespace TournamentAssistantServer
             }
             else
             {
-                Logger.Info($"No S3 access key is configured (s3AccessKey in serverConfig.json), storing files in {local.Description}");
+                Logger.Info($"No S3 access key is configured (TA_S3_ACCESS_KEY, or s3AccessKey in serverConfig.json), storing files in {local.Description}");
             }
 
             return new FileService(store, local, s3);

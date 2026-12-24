@@ -19,7 +19,7 @@ File headers and licence notices are unchanged. Every change to the code is mark
   (this is why the compiler warns that `_socket` is never assigned).
 - `WebSocket.cs`: the five `delegate.BeginInvoke` calls (`closeAsync`, `open`, `sendAsync`, `AcceptAsync`, `ConnectAsync`) now use
   `ThreadPool.QueueUserWorkItem`. `BeginInvoke` throws PlatformNotSupportedException on .NET Core and .NET 5+.
-- `WebSocket.cs`: `FragmentLength` raised from 1016 to `Int32.MaxValue - 14`, so outgoing messages are never fragmented. Fleck 1.2.0 (our server)
+- `WebSocket.cs`: `FragmentLength` raised from 1016 to `Int32.MaxValue - 14`, so outgoing messages are never fragmented. Fleck 1.2.0 (older servers)
   appends a control frame that arrives between fragments (such as our automatic pong) to the fragmented message and breaks the connection.
 - `WebSocket.cs`: with no SSL protocols, client certificates or revocation check configured (the default), the TLS handshake calls the
   one-argument `SslStream.AuthenticateAsClient(host)`, as the old raw client did, so each runtime picks its own default protocols.
