@@ -86,6 +86,7 @@ namespace TournamentAssistantServer.PacketService
             AuthorizationService.TokenKind tokenKind = AuthorizationService.TokenKind.None;
             var tokenIsReadonly = packet.Token == "readonly";
             var tokenWasVerified = !tokenIsReadonly && AuthorizationService.VerifyUser(packet.Token, user, out userFromToken, out tokenKind);
+            if (tokenWasVerified && userFromToken?.ClientType == User.ClientTypes.Player) user.isGameClient = true;
 
             if (tokenIsReadonly)
             {

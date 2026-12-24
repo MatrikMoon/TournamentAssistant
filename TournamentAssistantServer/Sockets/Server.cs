@@ -173,8 +173,10 @@ namespace TournamentAssistantServer.Sockets
         }
 
         // A client that vanishes without closing its socket (game crash, network drop, headset asleep) never
-        // ends its receive loop on its own. Kestrel's keep-alive ping usually tears the socket down, but this
-        // catches the rest by dropping anyone we haven't heard from in a while.
+        // ends its receive loop on its own. Kestrel's keep-alive only sends frames, it never waits for an answer, so
+        // the socket stays open until TCP gives up, which takes about 15 minutes on Linux and never happens behind
+        // a reverse proxy. The game clients heartbeat from their own thread every 10 seconds, so silence from one
+        // means it's gone. Websites aren't held to that: a browser slows the timers of a background tab to once a minute
         private async Task DropSilentClients()
         {
             while (Enabled)
@@ -185,9 +187,9 @@ namespace TournamentAssistantServer.Sockets
                 {
                     try
                     {
-                        if (DateTime.UtcNow - user.lastReceived > ClientTimeout && user.websocketConnection?.IsAvailable != true)
+                        if (DateTime.UtcNow - user.lastReceived > ClientTimeout && (user.isGameClient || user.websocketConnection?.IsAvailable != true))
                         {
-                            Logger.Warning($"Client {user.id} sent nothing for {ClientTimeout.TotalSeconds} seconds and its socket is gone, disconnecting it");
+                            Logger.Warning($"Client {user.id} sent nothing for {ClientTimeout.TotalSeconds} seconds, disconnecting it");
                             _ = ClientDisconnected_Internal(user);
                         }
                     }

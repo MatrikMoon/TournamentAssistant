@@ -15,6 +15,10 @@ namespace TournamentAssistantServer.Sockets
         private readonly WebSocket _socket;
         private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
 
+        // Long enough for the full tournament state over a slow headset connection
+        private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
+
         public WebSocketConnection(WebSocket socket, Guid id, string path)
         {
             _socket = socket;
@@ -42,7 +46,12 @@ namespace TournamentAssistantServer.Sockets
             try
             {
                 if (_socket.State != WebSocketState.Open) return;
-                await _socket.SendAsync(new ArraySegment<byte>(data), type, true, CancellationToken.None);
+
+                // A client that went away behind a proxy, or whose network died, stops reading, and once the buffers
+                // fill a send never finishes. Broadcasts wait for every send, so one such client would hold up everyone.
+                // Cancelling aborts the socket, and the failed send disconnects the client
+                using var timeout = new CancellationTokenSource(SendTimeout);
+                await _socket.SendAsync(new ArraySegment<byte>(data), type, true, timeout.Token);
             }
             finally
             {
@@ -98,7 +107,8 @@ namespace TournamentAssistantServer.Sockets
             {
                 if (_socket.State == WebSocketState.Open || _socket.State == WebSocketState.CloseReceived)
                 {
-                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+                    using var timeout = new CancellationTokenSource(CloseTimeout);
+                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token);
                 }
             }
             catch (Exception)

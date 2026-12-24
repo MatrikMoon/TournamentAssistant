@@ -22,5 +22,8 @@ namespace TournamentAssistantServer.Sockets
         // Last time we heard anything from this client. The server drops clients that go quiet for too long,
         // since a client that vanished without closing its socket would otherwise stay "connected" forever
         public DateTime lastReceived = DateTime.UtcNow;
+
+        // Set once a packet from this connection carried a player token, i.e. it's the PC plugin or the Quest standalone
+        public volatile bool isGameClient;
     }
 }
