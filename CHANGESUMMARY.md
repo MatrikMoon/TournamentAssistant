@@ -161,6 +161,19 @@ a map load in the middle of a match.
 `TournamentAssistant/Utilities/SongDownloader.cs`; standalone `WebSocket.{hpp,cpp}`, `SongDownload.{hpp,cpp}`,
 `Song.cpp`.
 
+## 8. Team and pool updates, and one more origin
+
+**What changed.** `UpdateTeam` saved the tournament's guid, name and image into the team's row, and `UpdatePool`
+saved the tournament's image into the pool's row. Both now save the team's and pool's own values.
+`https://ta.beatkhana.com` is allowed as a CORS origin next to the others.
+
+**Why.** After one team rename the row no longer had the team's guid, so the next update threw "Sequence contains
+no elements" and removing the team threw a null reference, both on unobserved tasks, while the in-memory state
+looked fine until a restart. After a restart the team came back named after the tournament. Rows written by the
+old code keep the wrong values and need fixing by hand.
+
+**Key files.** `TournamentAssistantServer/Database/Contexts/TournamentDatabaseContext.cs`, `Startup.cs`.
+
 ## How it was tested
 
 - **Server** (`TournamentAssistantServer`, netcoreapp3.1 via the .NET 9 SDK): builds clean, 0 errors —
@@ -190,6 +203,9 @@ a map load in the middle of a match.
   byte-identical. Through a proxy that went silent all 12 clients dropped within 54 seconds, and none dropped
   while idle.
 - **Server**: dropped all 12 silent game clients 30 seconds after the proxy went quiet.
+- **Team and pool updates**: every client call ShyyTAUI makes ran against a local server built from `master`, with
+  two mock players. Team image updates and team removal failed until the `UpdateTeam` fix was applied there, then
+  all 85 checks passed.
 
 ## Not compiled in this environment
 
