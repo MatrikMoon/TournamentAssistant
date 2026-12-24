@@ -126,6 +126,7 @@ namespace TA {
                 return -1;
             }
             self.recvBudget_ -= received;
+            self.lastReceived_ = std::chrono::steady_clock::now();
             return ssize_t(received);
         }
 
@@ -253,6 +254,8 @@ namespace TA {
                 error = "Out of memory";
             } else {
                 wslay_event_config_set_max_recv_msg_length(ctx_, options.maxMessageSize);
+                silenceLimit_ = std::chrono::seconds(std::max(0L, options.silenceLimitSeconds));
+                lastReceived_ = std::chrono::steady_clock::now();
             }
         }
         if (!ctx_) {
@@ -477,6 +480,10 @@ namespace TA {
                     inbox_.pop_front();
                     received = true;
                 } else {
+                    if (!broken_ && wouldBlock && silenceLimit_.count() > 0 && std::chrono::steady_clock::now() - lastReceived_ > silenceLimit_) {
+                        setError("Heard nothing from the server for " + std::to_string(silenceLimit_.count()) + " seconds");
+                        broken_ = true;
+                    }
                     closed = broken_ || !wslay_event_want_read(ctx_);
                     if (closed && lastError().empty()) {
                         if (wslay_event_get_close_received(ctx_)) {

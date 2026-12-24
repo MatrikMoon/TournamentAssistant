@@ -37,6 +37,10 @@ namespace TA {
             long connectTimeoutSeconds = 30;
             // Bigger incoming messages close the connection (1009). Matches PacketWrapper.maxPayloadSize
             size_t maxMessageSize = 16u * 1024u * 1024u;
+            // Nothing at all from the server for this long counts as a lost connection. The server sends a keep-alive
+            // frame every 15 seconds, and without this a network that silently went away would look connected until
+            // TCP gives up, about 15 minutes later. 0 turns it off
+            long silenceLimitSeconds = 45;
         };
 
         enum class ReceiveResult { Message, Timeout, Closed };
@@ -97,5 +101,7 @@ namespace TA {
         std::deque<std::vector<uint8_t>> inbox_;
         bool recvWouldBlock_ = false;
         size_t recvBudget_ = 0;
+        std::chrono::seconds silenceLimit_{0};
+        std::chrono::steady_clock::time_point lastReceived_;
     };
 }
