@@ -242,7 +242,7 @@ Replays reference the saber in their TARF header's custom fields. The raw refere
 - `sabers_url` — the ready-made download URL (added, optional)
 - `sabers_endpoint` — the base the file is served from, so the file is at `{endpoint}{guid}` (added, optional)
 
-A decoder that only knows `sabers` ignores the two added fields. During **live replay streaming** the whole reference travels in the `ReplayStreamStart` extension `ta:saber` (a JSON `{guid, fileName, url, endpoint}`), which the server caches and hands to any viewer, including one that joins mid-stream. On the PCVR plugin and the Quest standalone the saber is hashed and uploaded in the background when the song loads (only when saber sharing is enabled), so the reference is ready by the time gameplay starts.
+A decoder that only knows `sabers` ignores the two added fields. During **live replay streaming** the whole reference travels in the `ReplayStreamStart` extension `ta:saber` (a JSON `{guid, fileName, url, endpoint}`), which the server caches and hands to any viewer, including one that joins mid-stream. On the PCVR plugin and the Quest standalone the saber is hashed and uploaded in the background as soon as TournamentAssistant is signed in, again when another saber is picked, and checked once more when a song loads (only when saber sharing is enabled), so the reference is ready long before gameplay starts. The question whether to share sabers is asked once, in the TournamentAssistant menu before it signs in.
 
 ## Reverse proxy
 

@@ -84,7 +84,9 @@ For **live replay streaming** the whole reference travels as the `ReplayStreamSt
 (JSON payload), reusing the existing `replay_extensions` mechanism so no cross-language proto regeneration was
 needed. The server parses it from the stream start, caches it, and hands it to viewers — including viewers
 that join mid-stream. Both the PCVR plugin and the Quest standalone upload the selected saber in the
-background when the song loads (only if saber sharing is enabled), so the reference is ready before gameplay.
+background as soon as they're signed in (only if saber sharing is enabled), again when another saber is picked,
+and check it once more when a song loads, so the reference is ready long before gameplay. The question whether to
+share is asked once, inside the TournamentAssistant menu before it signs in, never over the main menu.
 
 **Why.** Decoders and viewers need to fetch the actual saber file, not just know its guid, and late joiners to
 a live stream must still be able to get it.
