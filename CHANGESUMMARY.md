@@ -130,6 +130,37 @@ of SQLite database every other entity already uses, with the bytes in the bucket
 `TournamentAssistantServer/Replays/ReplayStorage.cs` (SQLite + `FileService`, plus `ImportFromPostgres`),
 `Database/DatabaseService.cs`, `ServerConfig.cs` (dropped `ReplayDatabaseUrl`), `Entry.cs`, `.env.example`.
 
+## 7. Connections that silently die, and map downloads
+
+**What changed.** A connection that dies without closing (Wi-Fi drops, the headset sleeps, a proxy in between
+keeps its side open) is now noticed on both ends within a minute:
+
+- The server drops a game client (PC plugin or Quest, recognised by its player token) after 30 seconds without a
+  packet. They heartbeat every 10 seconds from their own thread. Websites keep the old rule (only once the socket
+  is gone), since browsers slow background tabs' timers to once a minute.
+- Server sends give up after 30 seconds and closes after 5. A client that stopped reading used to stall every
+  broadcast, because `Broadcast` waits for all sends.
+- The PC client pings after 15 quiet seconds and drops the connection after 45. The Quest client drops it after 45
+  seconds without a byte (the server's keep-alive arrives every 15).
+
+Map downloads retry and fall back instead of failing on the first error. The Quest tries the custom host, then
+BeatSaver's own link for that version, then `r2cdn.beatsaver.com` and `cdn.beatsaver.com`, each with two retries;
+a 404 moves straight to the next host and a stalled transfer is dropped after 20 seconds. It checks that the
+answer is a zip, extracts into a staging folder, unwraps a zip that holds one folder, requires `Info.dat` and only
+then moves the folder into place, so a failed download never leaves a half-written map. It waits on SongCore's
+refresh future instead of a fixed 5 seconds and refreshes once more when the map still isn't there. Two requests for
+the same map share one download. The PC plugin tries the custom host and both BeatSaver CDNs with retries, checks
+for a zip and deletes a half-extracted folder.
+
+**Why.** Without it a player whose network blipped stayed "connected" for about 15 minutes (TCP's own give-up time
+on Linux and Android), as a ghost in the tournament next to their reconnected self, and one BeatSaver hiccup failed
+a map load in the middle of a match.
+
+**Key files.** `TournamentAssistantServer/Sockets/{Server,ConnectedUser,WebSocketConnection}.cs`,
+`PacketService/PacketService.cs`; `TournamentAssistantShared/Sockets/Client.cs`;
+`TournamentAssistant/Utilities/SongDownloader.cs`; standalone `WebSocket.{hpp,cpp}`, `SongDownload.{hpp,cpp}`,
+`Song.cpp`.
+
 ## How it was tested
 
 - **Server** (`TournamentAssistantServer`, netcoreapp3.1 via the .NET 9 SDK): builds clean, 0 errors —
@@ -147,12 +178,25 @@ of SQLite database every other entity already uses, with the bytes in the bucket
   into `files/ReplayDatabase.db`, keeping their existing S3 keys (already indexed in `FileDatabase.db`), and
   `TA_REPLAY_DATABASE_URL` was removed from the deployed `.env`.
 
+- **Quest standalone**: builds with CMake and Ninja (`RelWithDebInfo`), 0 warnings. Its WebSocket, protobuf,
+  saber hash and map download code also ran natively on macOS under AddressSanitizer and UBSan against a local
+  TLS server: connect in about 50 ms; sabers of 200 KB, 5 MB and 40 MB stored, with re-uploads answered "already
+  stored", so its SHA-256 guid matches the server's; 12 sockets held for 150 seconds; 12 of 12 noticed the server
+  stopping; 12 of 12 noticed a proxy going silent within 45 seconds, and nothing was dropped while idle. The map
+  download ran against a flaky local server (500s, 404s, HTML instead of a zip, stalls, cut-off transfers, flat,
+  wrapped, corrupt and `Info.dat`-less zips, 16 at once) and against the real BeatSaver CDNs.
+- **Shared client (what the PC plugin runs)**: 40 clients connected in about a second and held for 4 minutes with
+  no disconnects. Sabers of 300 KB to 60 MB uploaded, came back "already stored" the second time and downloaded
+  byte-identical. Through a proxy that went silent all 12 clients dropped within 54 seconds, and none dropped
+  while idle.
+- **Server**: dropped all 12 silent game clients 30 seconds after the proxy went quiet.
+
 ## Not compiled in this environment
 
-- **Quest standalone (C++)**: the qpm/NDK toolchain is not available here. The standalone changes are
-  additive and mirror the PCVR plugin and the existing code patterns, but must be compiled with the Quest
-  toolchain (`qpm restore && qpm s qmod`) to produce the `.qmod`.
-- **PCVR plugin**: needs Beat Saber reference assemblies (`build-all-versions.ps1`); not built here.
+- **Quest `.qmod`**: packaging needs `qpm s qmod`.
+- **PCVR plugin**: needs Beat Saber reference assemblies (`build-all-versions.ps1`); not built here. Every plugin
+  file passes a syntax-only compile, and `SongDownloader.cs` compiles against stand-ins for the Unity and SongCore
+  types it uses.
 - **TypeScript client / Tauri UI**: need npm/protoc/cargo; `build-deployment.ps1` stamps the single public
   port into their sources at build time, so the committed submodule defaults are not relied on for the
   deployment.
