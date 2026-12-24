@@ -29,6 +29,15 @@ namespace TournamentAssistantShared.Sockets
         private volatile bool shutdownRequested;
         private int disconnectRaised;
 
+        // websocket-sharp never notices a network that silently went away (Wi-Fi dropped, a proxy in between
+        // kept its side open): the socket stays open until TCP gives up, about 15 minutes later on Linux and Proton.
+        // So after a quiet spell we ping, and a server we haven't heard from in SilenceLimit counts as gone
+        private static readonly TimeSpan PingAfter = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan SilenceLimit = TimeSpan.FromSeconds(45);
+        private Timer connectionWatchdog;
+        private long lastHeardTicks;
+        private int watchdogRunning;
+
         // The server sees one packet at a time from us, so we send one at a time too
         private readonly SemaphoreSlim writeSemaphore = new SemaphoreSlim(1, 1);
 
@@ -93,7 +102,45 @@ namespace TournamentAssistantShared.Sockets
                 return;
             }
 
+            Interlocked.Exchange(ref lastHeardTicks, DateTime.UtcNow.Ticks);
+            connectionWatchdog = new Timer(_ => CheckConnection(), null, 5000, 5000);
+
             if (ServerConnected != null) await ServerConnected.Invoke();
+        }
+
+        private void CheckConnection()
+        {
+            // Ping() can wait a few seconds for its pong, so a slow check isn't started over
+            if (Interlocked.Exchange(ref watchdogRunning, 1) != 0) return;
+            try
+            {
+                var ws = websocket;
+                if (shutdownRequested || ws == null) return;
+
+                var silence = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - Interlocked.Read(ref lastHeardTicks));
+                if (silence < PingAfter) return;
+
+                // The server's keep-alive pongs answer this as well, any of them shows it's still there
+                if (ws.Ping())
+                {
+                    Interlocked.Exchange(ref lastHeardTicks, DateTime.UtcNow.Ticks);
+                    return;
+                }
+
+                if (silence > SilenceLimit)
+                {
+                    Logger.Warning($"Client: heard nothing from the server for {(int)silence.TotalSeconds} seconds, dropping the connection");
+                    _ = ServerDisconnected_Internal();
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Debug(e.ToString());
+            }
+            finally
+            {
+                Interlocked.Exchange(ref watchdogRunning, 0);
+            }
         }
 
         private static string BuildUrl(string endpoint, int port)
@@ -108,6 +155,7 @@ namespace TournamentAssistantShared.Sockets
 
         private void WebSocket_OnMessage(object sender, WebSocketSharp.MessageEventArgs e)
         {
+            Interlocked.Exchange(ref lastHeardTicks, DateTime.UtcNow.Ticks);
             if (!e.IsBinary) return;
 
             lock (receiveLock)
@@ -207,6 +255,7 @@ namespace TournamentAssistantShared.Sockets
         public void Shutdown()
         {
             shutdownRequested = true;
+            connectionWatchdog?.Dispose();
 
             // Giving up on a connection that hasn't opened yet isn't a disconnect, the old client
             // stayed quiet in that case too
