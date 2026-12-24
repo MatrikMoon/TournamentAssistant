@@ -121,7 +121,8 @@ namespace TournamentAssistantServer
                                 "https://staging.beatkhana.com",
                                 "https://beatkhana.com",
                                 "https://api.beatkhana.com",
-                                "https://api.staging.beatkhana.com"
+                                "https://api.staging.beatkhana.com",
+                                "https://ta.beatkhana.com"
                             )
                             .AllowAnyHeader()
                             .AllowAnyMethod();
