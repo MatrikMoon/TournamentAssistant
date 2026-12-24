@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   Command_ModifyGameplay_Modifier,
   Packet,
@@ -23,8 +22,8 @@ import {
   type Tournament,
 } from "moons-ta-client";
 
-export const mockClientVersion = "1.5.0";
-export const mockClientVersionCode = 1500;
+export const mockClientVersion = "1.6.0";
+export const mockClientVersionCode = 1600;
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "disconnected";
 export type ScoreAction = "goodCut" | "miss" | "badCut" | "bomb" | "wall";
@@ -38,7 +37,6 @@ export interface IdentityConfig {
 export interface ConnectConfig {
   address: string;
   port: number;
-  acceptInvalidCertificate: boolean;
   identities: IdentityConfig[];
 }
 
@@ -122,6 +120,7 @@ export interface MockRuntime {
   username: string;
   modList: string[];
   token: string;
+  socket?: WebSocket;
   status: ConnectionStatus;
   statusMessage: string;
   selfGuid: string;
@@ -141,24 +140,16 @@ export interface MockRuntime {
   songStartedAt?: number;
 }
 
-interface RawPacketEvent { clientId: string; payload: string }
-interface SocketStatusEvent { clientId: string; status: ConnectionStatus; message: string }
-
 const emptyScore = (): ScoreState => ({
   score: 0, maxScore: 0, combo: 0, maxCombo: 0, goodCuts: 0,
   misses: 0, badCuts: 0, bombHits: 0, wallHits: 0,
   songPosition: 0, health: 1, playing: false,
 });
 
-const bytesToBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
-const base64ToBytes = (value: string) => {
-  const binary = atob(value);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+// Game clients talk to the server's WebSocket endpoint: one binary message is one protobuf Packet
+const websocketUrl = (address: string, port: number) => {
+  const host = address.includes(":") && !address.startsWith("[") ? `[${address}]` : address;
+  return `wss://${host}:${port}/`;
 };
 
 const packetDetail = (packet: Packet) => JSON.stringify(packet, (_, value) =>
@@ -179,7 +170,6 @@ export class MockClients {
   clients: MockRuntime[] = [];
   logs: LogEntry[] = [];
   private listeners = new Set<() => void>();
-  private unlisten: UnlistenFn[] = [];
   private replayLoads = new Map<string, Promise<BsorReplay[]>>();
 
   subscribe(listener: () => void) {
@@ -201,35 +191,74 @@ export class MockClients {
     this.changed();
   }
 
-  async initialize() {
-    this.unlisten.push(await listen<RawPacketEvent>("mock-raw-packet", ({ payload }) => {
-      void this.receive(payload.clientId, base64ToBytes(payload.payload));
-    }));
-    this.unlisten.push(await listen<SocketStatusEvent>("mock-socket-status", ({ payload }) => {
-      const client = this.get(payload.clientId);
-      if (!client) return;
-      client.status = payload.status;
-      client.statusMessage = payload.message;
-      this.log(client.id, payload.status === "error" ? "error" : "info", payload.message);
-      if (payload.status === "disconnected" || payload.status === "error") {
-        this.stopTimers(client);
-        client.selfGuid = "";
-        client.tournaments = [];
-        client.joinedTournamentId = "";
-        client.currentMatchId = "";
-        client.loadedMap = undefined;
-        client.replay = undefined;
-        client.modifiers = [];
-        client.score = emptyScore();
-        client.activity = "Not connected";
-      }
-      this.changed();
-    }));
+  private setStatus(client: MockRuntime, status: ConnectionStatus, message: string) {
+    client.status = status;
+    client.statusMessage = message;
+    this.log(client.id, status === "error" ? "error" : "info", message);
+    if (status === "disconnected" || status === "error") {
+      this.stopTimers(client);
+      client.selfGuid = "";
+      client.tournaments = [];
+      client.joinedTournamentId = "";
+      client.currentMatchId = "";
+      client.loadedMap = undefined;
+      client.replay = undefined;
+      client.modifiers = [];
+      client.score = emptyScore();
+      client.activity = "Not connected";
+    }
+    this.changed();
+  }
+
+  // Resolves once the socket is open. Everything the socket reports afterwards is ignored as soon as
+  // it stops being this client's socket, so a connection we've let go of can't touch a newer one
+  private openSocket(client: MockRuntime, address: string, port: number) {
+    return new Promise<void>((resolve, reject) => {
+      const url = websocketUrl(address, port);
+      const socket = new WebSocket(url);
+      socket.binaryType = "arraybuffer";
+      client.socket = socket;
+      let opened = false;
+
+      const isCurrent = () => client.socket === socket && this.get(client.id) === client;
+
+      socket.onopen = () => {
+        if (!isCurrent()) return;
+        opened = true;
+        this.setStatus(client, "connected", "WebSocket connected");
+        resolve();
+      };
+
+      socket.onmessage = (event) => {
+        // The server only sends binary packets, text frames carry nothing for a client
+        if (!isCurrent() || !(event.data instanceof ArrayBuffer)) return;
+        void this.receive(client.id, new Uint8Array(event.data));
+      };
+
+      socket.onclose = (event) => {
+        if (!isCurrent()) return;
+        client.socket = undefined;
+        if (opened) {
+          this.setStatus(client, "disconnected", `WebSocket closed (${event.code})${event.reason ? `: ${event.reason}` : ""}`);
+        } else {
+          // The browser doesn't say why a connection failed, an untrusted certificate looks the same as an unreachable server
+          reject(new Error(`Could not connect to ${url}. The server may be unreachable, or its certificate isn't trusted by this machine`));
+        }
+      };
+    });
+  }
+
+  private closeSocket(client: MockRuntime) {
+    const socket = client.socket;
+    client.socket = undefined;
+    socket?.close(1000);
   }
 
   destroy() {
-    for (const unlisten of this.unlisten) unlisten();
-    for (const client of this.clients) this.stopTimers(client);
+    for (const client of this.clients) {
+      this.stopTimers(client);
+      this.closeSocket(client);
+    }
   }
 
   private get(id: string) { return this.clients.find((client) => client.id === id); }
@@ -262,12 +291,8 @@ export class MockClients {
           platformId: client.platformId,
           username: client.username,
         });
-        await invoke("connect_socket", {
-          clientId: client.id,
-          address: config.address,
-          port: config.port,
-          acceptInvalidCertificate: config.acceptInvalidCertificate,
-        });
+        this.setStatus(client, "connecting", `Connecting to ${config.address}:${config.port}`);
+        await this.openSocket(client, config.address, config.port);
         client.heartbeat = setInterval(() => void this.send(client, {
           oneofKind: "heartbeat", heartbeat: true,
         }), 10_000);
@@ -276,6 +301,7 @@ export class MockClients {
           connect: { clientVersion: mockClientVersionCode, uiVersion: 0 },
         });
       } catch (error) {
+        this.closeSocket(client);
         client.status = "error";
         client.statusMessage = String(error);
         client.activity = "Connection failed";
@@ -292,10 +318,8 @@ export class MockClients {
   async disconnect(clientId: string) {
     const client = this.get(clientId);
     if (!client) return;
-    this.stopTimers(client);
-    await invoke("disconnect_socket", { clientId }).catch(() => undefined);
-    client.status = "disconnected";
-    client.statusMessage = "Disconnected by user";
+    this.closeSocket(client);
+    this.setStatus(client, "disconnected", "Disconnected by user");
     client.activity = "Disconnected";
     this.changed();
   }
@@ -318,7 +342,8 @@ export class MockClients {
     }
     const packet = Packet.create({ token: client.token, id: crypto.randomUUID(), from, packet: body });
     this.log(client.id, "packet-out", packetSummary(packet), packetDetail(packet));
-    await invoke("send_packet", { clientId: client.id, payload: bytesToBase64(Packet.toBinary(packet)) });
+    if (client.socket?.readyState !== WebSocket.OPEN) throw new Error("Client socket is not connected");
+    client.socket.send(Packet.toBinary(packet));
     return packet.id;
   }
 

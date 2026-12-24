@@ -27,6 +27,9 @@ message Header {
   MidPlayModifiers initial_mid_play_modifiers = 12;
   // Data from the original recording which TARF has no dedicated field for, kept so that nothing is lost when converting from another format
   repeated SourceExtension source_extensions = 13;
+  // Free-form values about the play. Known keys:
+  //   "sabers" - guid of the player's custom saber file, downloadable from the server at /api/sabers/{guid}. Only present when the player chose to share their sabers
+  map<string, string> custom_fields = 14;
 }
 
 enum ReplaySource {

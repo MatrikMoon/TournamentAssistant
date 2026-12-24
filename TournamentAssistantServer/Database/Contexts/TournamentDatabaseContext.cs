@@ -468,10 +468,10 @@ namespace TournamentAssistantServer.Database.Contexts
                     new TeamDatabaseModel
                     {
                         ID = existingTeam.ID,
-                        Guid = tournament.Guid,
+                        Guid = team.Guid,
                         TournamentId = tournament.Guid,
-                        Name = tournament.Settings.TournamentName,
-                        Image = tournament.Settings.TournamentImage,
+                        Name = team.Name,
+                        Image = team.Image,
                     }
                 );
 
@@ -559,7 +559,7 @@ namespace TournamentAssistantServer.Database.Contexts
                         Guid = pool.Guid,
                         TournamentId = tournament.Guid,
                         Name = pool.Name,
-                        Image = tournament.Settings.TournamentImage,
+                        Image = pool.Image,
                     }
                 );
 

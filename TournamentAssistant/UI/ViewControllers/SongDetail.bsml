@@ -4,6 +4,7 @@
   <stack id="level-details-rect">
     <raw-image id="level-cover-image" ignore-layout="true" size-delta-x="110" size-delta-y="110"/>
     <vertical>
+      <text id="saber-warning-text" text="" align="Center" font-size="4.5" word-wrapping="true" active="false"/>
       <text id="song-name-text" text="!NOT SET!" align="Center" font-size="7"/>
       <horizontal spacing="2">
         <vertical>

@@ -14,6 +14,8 @@
 
 namespace TA::UI {
     enum class Page {
+        // the custom saber question, asked once before the first sign-in
+        SaberConsent,
         Connecting,
         // signing in: shows the code to enter at beatkhana.com/otp
         SignIn,
@@ -62,6 +64,10 @@ namespace TA::UI {
         std::optional<SongView> qualifierSong;
         std::vector<LeaderboardRow> leaderboard;
         int32_t remainingAttempts = -1;
+
+        // Custom saber sharing, see TA/SaberSharing.hpp
+        bool askSaberConsent = false;
+        bool sharingSabers = false;
     };
 
     // The whole TournamentAssistant menu. One instance lives on the view controller for as long as it exists
@@ -117,9 +123,11 @@ namespace TA::UI {
         // TA has no leave request, so this reconnects and comes back to this tournament's page
         void LeaveTournament();
         void Reconnect();
+        void AnswerSaberConsent(bool share);
 
         // pages, built once in Construct and bound to the snapshot
         reactive::IReactiveComponent* BuildHeader();
+        reactive::IReactiveComponent* BuildSaberConsentPage();
         reactive::IReactiveComponent* BuildConnectingPage();
         reactive::IReactiveComponent* BuildSignInPage();
         reactive::IReactiveComponent* BuildTournamentListPage();

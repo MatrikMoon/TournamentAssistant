@@ -157,7 +157,11 @@ namespace TournamentAssistant.UnityUtilities
             try
             {
                 var pauseController = Resources.FindObjectsOfTypeAll<PauseController>().First();
+#if BS_1_34_2_OR_NEWER
+                pauseController.InvokeMethod("HandlePauseMenuManagerDidPressContinueButton");
+#else
                 pauseController.HandlePauseMenuManagerDidPressContinueButton();
+#endif
             }
             finally
             {

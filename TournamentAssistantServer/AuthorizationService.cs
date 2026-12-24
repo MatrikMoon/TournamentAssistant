@@ -6,22 +6,21 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Web;
 using System.Text.Json;
 using TournamentAssistantServer.Database;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
-using TournamentAssistantShared.Sockets;
+using TournamentAssistantServer.Sockets;
 
 namespace TournamentAssistantServer
 {
+    // Tokens are signed and verified with raw RSA keys (ServerConfig), never X509 certificates, so a certificate's
+    // validity period can never block a valid token (that was what expired the old mock cert). The server signs the
+    // tokens it issues with its signing key; BeatKhana, legacy player and mock tokens are verified with public keys.
     public class AuthorizationService
     {
-        // Not to be confused with ClientType. As Luna so concisely put it:
-        // ClientType is what platform the user is connecting through (websocket, rest, player)
-        // TokenKind is the type of auth they used to get there
         public enum TokenKind
         {
             None,
@@ -36,37 +35,40 @@ namespace TournamentAssistantServer
             Readonly
         }
 
-        private DatabaseService _databaseService;
-        private X509Certificate2 _serverCert;
-        private RsaSecurityKey _beatKhanaPublicKey;
-        private X509Certificate2 _pluginCert;
-        private X509Certificate2 _mockCert;
+        private readonly DatabaseService _databaseService;
+        private readonly RsaSecurityKey _serverSigningKey;
+        private readonly RsaSecurityKey _beatKhanaPublicKey;
+        private readonly RsaSecurityKey _pluginPublicKey;
+        private readonly RsaSecurityKey _mockPublicKey;
 
-        public AuthorizationService(DatabaseService databaseService, X509Certificate2 serverCert, RsaSecurityKey beatKhanaPublicKey, X509Certificate2 pluginCert, X509Certificate2 mockCert)
+        public AuthorizationService(
+            DatabaseService databaseService,
+            RsaSecurityKey serverSigningKey,
+            RsaSecurityKey beatKhanaPublicKey,
+            RsaSecurityKey pluginPublicKey,
+            RsaSecurityKey mockPublicKey)
         {
             _databaseService = databaseService;
-            _serverCert = serverCert;
+            _serverSigningKey = serverSigningKey;
             _beatKhanaPublicKey = beatKhanaPublicKey;
-            _pluginCert = pluginCert;
-            _mockCert = mockCert;
+            _pluginPublicKey = pluginPublicKey;
+            _mockPublicKey = mockPublicKey;
         }
+
+        private SigningCredentials ServerSigningCredentials =>
+            new SigningCredentials(_serverSigningKey, SecurityAlgorithms.RsaSha256);
 
         public string SignString(string targetString)
         {
-            using var rsa = _serverCert.GetRSAPrivateKey();
-            var signedBytes = rsa.SignData(Encoding.UTF8.GetBytes(targetString), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var signedBytes = _serverSigningKey.Rsa.SignData(Encoding.UTF8.GetBytes(targetString), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             return $"{targetString},{HttpUtility.UrlEncode(Convert.ToBase64String(signedBytes))}";
         }
 
         public bool VerifyString(string targetString, string signature)
         {
-            // Convert the signed string from Base64 to bytes
             var messageBytes = Encoding.UTF8.GetBytes(targetString);
             var signatureBytes = Convert.FromBase64String(signature);
-
-            using var rsa = _serverCert.GetRSAPublicKey();
-
-            return rsa.VerifyData(messageBytes, signatureBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            return _serverSigningKey.Rsa.VerifyData(messageBytes, signatureBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         }
 
         public string GenerateWebsocketToken(User user, bool isBotToken = false)
@@ -76,19 +78,13 @@ namespace TournamentAssistantServer
                 throw new ArgumentException("User must have had their Discord info populated before having a token generated");
             }
 
-            // Create the signing credentials with the certificate
-            var signingCredentials = new X509SigningCredentials(_serverCert);
+            // Both regular and bot tokens are now signed with the server key. Bot tokens just live far longer.
             var expClaim = new Claim("exp", DateTimeOffset.UtcNow.AddDays(5).ToUnixTimeSeconds().ToString());
-
             if (isBotToken)
             {
-                // Bot tokens are signed by the player cert because they need a long lifetime.
-                // Besides, in theory the player cert is safe too... Right?
-                signingCredentials = new X509SigningCredentials(_pluginCert);
                 expClaim = new Claim("exp", DateTimeOffset.UtcNow.AddYears(10).ToUnixTimeSeconds().ToString());
             }
 
-            // Create a list of claims for the token payload
             var claims = new[]
             {
                 new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString()),
@@ -98,25 +94,16 @@ namespace TournamentAssistantServer
                 new Claim("ta:discord_avatar", user.discord_info.AvatarUrl),
             };
 
-            // Create the JWT token with the claims and signing credentials
             var token = new JwtSecurityToken(
                 issuer: "ta_server",
                 audience: "ta_users",
                 claims: claims,
-                signingCredentials: signingCredentials
+                signingCredentials: ServerSigningCredentials
             );
 
-            // Create a JWT token handler and serialize the token to a string
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
 
-        // Right now, we're just accepting a websocket token user and converting it into a REST one
-        // There may be more interesting things we can do with this, but as I've written elsewhere,
-        // I'm currently in the middle of the tedious work involved with adding ASP.NET support,
-        // so for now we get the cheap version.
-        // Yes, it's just valid for 5 days for now.
-        // And yes, right now at least, a rest user is only differentiated by a lack of SocketUser
-        // and a claim
         public string GenerateRestToken(User user)
         {
             if (user.discord_info == null)
@@ -124,48 +111,35 @@ namespace TournamentAssistantServer
                 throw new ArgumentException("User must have had their Discord info populated before having a token generated");
             }
 
-            // Create the signing credentials with the certificate
-            var signingCredentials = new X509SigningCredentials(_serverCert);
-
-            var expClaim = new Claim("exp", DateTimeOffset.UtcNow.AddDays(5).ToUnixTimeSeconds().ToString());
-
-            // Create a list of claims for the token payload
             var claims = new[]
             {
                 new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString()),
-                expClaim,
+                new Claim("exp", DateTimeOffset.UtcNow.AddDays(5).ToUnixTimeSeconds().ToString()),
                 new Claim("ta:discord_id", user.discord_info.UserId),
                 new Claim("ta:discord_name", user.discord_info.Username),
                 new Claim("ta:discord_avatar", user.discord_info.AvatarUrl),
                 new Claim("ta:is_rest", "true"),
             };
 
-            // Create the JWT token with the claims and signing credentials
             var token = new JwtSecurityToken(
                 issuer: "ta_server",
                 audience: "ta_users",
                 claims: claims,
-                signingCredentials: signingCredentials
+                signingCredentials: ServerSigningCredentials
             );
 
-            // Create a JWT token handler and serialize the token to a string
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
 
-        // Note: allowSocketlessWebsocket is specifically for validating a websocket token before
-        // converting it to a REST token
         public bool VerifyUser(string token, ConnectedUser socketUser, out User user, bool allowSocketlessWebsocket = false, bool allowSocketlessPlayer = false)
         {
             return VerifyUser(token, socketUser, out user, out _, allowSocketlessWebsocket, allowSocketlessPlayer);
         }
 
-        // Note: allowSocketlessWebsocket is specifically for validating a websocket token before
-        // converting it to a REST token
         public bool VerifyUser(string token, ConnectedUser socketUser, out User user, out TokenKind tokenKind, bool allowSocketlessWebsocket = false, bool allowSocketlessPlayer = false)
         {
             tokenKind = TokenKind.None;
 
-            // Empty tokens are definitely not valid
             if (string.IsNullOrWhiteSpace(token))
             {
                 user = null;
@@ -236,6 +210,8 @@ namespace TournamentAssistantServer
 
         private bool VerifyBeatKhanaAuthoritativeToken(string token, ConnectedUser socketUser, out User user)
         {
+            user = null;
+            if (_beatKhanaPublicKey == null) return false;
             try
             {
                 var validationParameters = new TokenValidationParameters
@@ -258,8 +234,6 @@ namespace TournamentAssistantServer
                     return false;
                 }
 
-                // An authoritative token represents the BK server, not the user whose
-                // identity may happen to be present in the token.
                 user = new User
                 {
                     Guid = socketUser?.id.ToString() ?? Guid.Empty.ToString(),
@@ -287,7 +261,6 @@ namespace TournamentAssistantServer
         {
             try
             {
-                // Create a token validation parameters object with the signing credentials
                 var validationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
@@ -296,15 +269,13 @@ namespace TournamentAssistantServer
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = "ta_server",
                     ValidAudience = "ta_users",
-                    IssuerSigningKey = new X509SecurityKey(_serverCert),
+                    IssuerSigningKey = _serverSigningKey,
 #if DEBUG
                     ClockSkew = TimeSpan.Zero
 #endif
                 };
 
-                // Verify the token and extract the claims
                 IdentityModelEventSource.ShowPII = true;
-                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
                 var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
                 var claims = ((JwtSecurityToken)validatedToken).Claims;
 
@@ -313,14 +284,13 @@ namespace TournamentAssistantServer
                 var discordUsername = claims.First(x => x.Type == "ta:discord_name").Value;
                 var avatarUrl = $"https://cdn.discordapp.com/avatars/{claims.First(x => x.Type == "ta:discord_id").Value}/{claims.First(x => x.Type == "ta:discord_avatar").Value}.png";
 
-                // If this has the rest claim, it's a rest token and should be checked as such
                 if (isRest || (socketUser == null && !allowSocketlessWebsocket))
                 {
                     user = null;
                     return false;
                 }
 
-                // If the discordId is a guid, this is a bot token and should be checked as such
+                // A guid discordId means it's a bot token, checked by VerifyBotTokenAsWebsocket instead
                 if (Guid.TryParse(discordId, out var _)) {
                     user = null;
                     return false;
@@ -333,8 +303,6 @@ namespace TournamentAssistantServer
 
                 user = new User
                 {
-                    // Moon's note: specifically for allowSocketlessWebsocket, we will assign a random guid.
-                    // This is only for validating a token before converting it to a REST token (or uploading images)
                     Guid = socketUser?.id.ToString() ?? Guid.NewGuid().ToString(),
                     ClientType = User.ClientTypes.WebsocketConnection,
                     discord_info = new User.DiscordInfo
@@ -349,8 +317,6 @@ namespace TournamentAssistantServer
             }
             catch (Exception)
             {
-                //Logger.Error($"Failed to validate token as websocket:");
-                //Logger.Error(e.Message);
             }
 
             user = null;
@@ -359,11 +325,8 @@ namespace TournamentAssistantServer
 
         private bool VerifyBotTokenAsWebsocket(string token, ConnectedUser socketUser, out User user, bool allowSocketlessWebsocket = false)
         {
-            // This validation will look very similar to the above, with the addition of checking
-            // the bot token database to ensure this exact token exists and has not been revoked
             try
             {
-                // Check that the token is in the token database
                 var userDatabase = _databaseService.NewUserDatabaseContext();
 
                 if (!userDatabase.TokenExists(token))
@@ -372,7 +335,11 @@ namespace TournamentAssistantServer
                     return false;
                 }
 
-                // Create a token validation parameters object with the signing credentials
+                // New bot tokens are signed with the server key; older ones were signed with the plugin key, so
+                // accept either. Both have issuer ta_server.
+                var signingKeys = new List<SecurityKey> { _serverSigningKey };
+                if (_pluginPublicKey != null) signingKeys.Add(_pluginPublicKey);
+
                 var validationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
@@ -381,15 +348,13 @@ namespace TournamentAssistantServer
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = "ta_server",
                     ValidAudience = "ta_users",
-                    IssuerSigningKey = new X509SecurityKey(_pluginCert),
+                    IssuerSigningKeys = signingKeys,
 #if DEBUG
                     ClockSkew = TimeSpan.Zero
 #endif
                 };
 
-                // Verify the token and extract the claims
                 IdentityModelEventSource.ShowPII = true;
-                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
                 var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
                 var claims = ((JwtSecurityToken)validatedToken).Claims;
 
@@ -397,8 +362,6 @@ namespace TournamentAssistantServer
                 var discordId = claims.First(x => x.Type == "ta:discord_id").Value;
                 var discordUsername = claims.First(x => x.Type == "ta:discord_name").Value;
 
-                // If there's no socket connected, this is probably a REST token. We shouldn't check the database for that
-                // If this has the rest claim, it's a rest token and should be checked as such
                 if (isRest || (socketUser == null && !allowSocketlessWebsocket))
                 {
                     user = null;
@@ -420,8 +383,6 @@ namespace TournamentAssistantServer
             }
             catch (Exception)
             {
-                //Logger.Error($"Failed to validate token as bot websocket:");
-                //Logger.Error(e.Message);
             }
 
             user = null;
@@ -432,7 +393,6 @@ namespace TournamentAssistantServer
         {
             try
             {
-                // Create a token validation parameters object with the signing credentials
                 var validationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
@@ -441,15 +401,13 @@ namespace TournamentAssistantServer
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = "ta_server",
                     ValidAudience = "ta_users",
-                    IssuerSigningKey = new X509SecurityKey(_serverCert),
+                    IssuerSigningKey = _serverSigningKey,
 #if DEBUG
                     ClockSkew = TimeSpan.Zero
 #endif
                 };
 
-                // Verify the token and extract the claims
                 IdentityModelEventSource.ShowPII = true;
-                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
                 var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
                 var claims = ((JwtSecurityToken)validatedToken).Claims;
 
@@ -458,7 +416,6 @@ namespace TournamentAssistantServer
                 var discordUsername = claims.First(x => x.Type == "ta:discord_name").Value;
                 var avatarUrl = $"https://cdn.discordapp.com/avatars/{claims.First(x => x.Type == "ta:discord_id").Value}/{claims.First(x => x.Type == "ta:discord_avatar").Value}.png";
 
-                // If either of these are true, we can't be processing a REST token
                 if (!isRest || socketUser != null)
                 {
                     user = null;
@@ -472,8 +429,6 @@ namespace TournamentAssistantServer
 
                 user = new User
                 {
-                    // REST actions share handlers with socket packets. Guid.Empty is the
-                    // server sentinel and makes any legacy socket response send a safe no-op.
                     Guid = Guid.Empty.ToString(),
                     ClientType = User.ClientTypes.RESTConnection,
                     discord_info = new User.DiscordInfo
@@ -488,8 +443,6 @@ namespace TournamentAssistantServer
             }
             catch (Exception)
             {
-                //Logger.Error($"Failed to validate token as rest:");
-                //Logger.Error(e.Message);
             }
 
             user = null;
@@ -498,13 +451,14 @@ namespace TournamentAssistantServer
 
         private bool VerifyBeatKhanaTokenAsWebsocket(string token, ConnectedUser socketUser, out User user, bool allowSocketlessWebsocket = false)
         {
+            user = null;
+            if (_beatKhanaPublicKey == null) return false;
             try
             {
-                // Create a token validation parameters object with the signing credentials
                 var validationParameters = new TokenValidationParameters
                 {
-                    ValidateIssuer = false, // BK does not provide these fields
-                    ValidateAudience = false, // BK does not provide these fields
+                    ValidateIssuer = false,
+                    ValidateAudience = false,
                     ValidateLifetime = true,
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = _beatKhanaPublicKey,
@@ -513,9 +467,7 @@ namespace TournamentAssistantServer
 #endif
                 };
 
-                // Verify the token and extract the claims
                 IdentityModelEventSource.ShowPII = true;
-                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
                 var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
                 var claims = ((JwtSecurityToken)validatedToken).Claims;
 
@@ -524,14 +476,12 @@ namespace TournamentAssistantServer
                 var discordUsername = claims.First(x => x.Type == "username").Value;
                 var avatarUrl = claims.First(x => x.Type == "avatarUrl").Value;
 
-                // If this has the rest claim, it's a rest token and should be checked as such
                 if (isRest || (socketUser == null && !allowSocketlessWebsocket))
                 {
                     user = null;
                     return false;
                 }
 
-                // From now on BK tokens must indicate the tournamentassistant scope to work in TA
                 if (!HasScope(claims, "tournamentassistant"))
                 {
                     user = null;
@@ -545,8 +495,6 @@ namespace TournamentAssistantServer
 
                 user = new User
                 {
-                    // Moon's note: specifically for allowSocketlessWebsocket, we will assign a random guid.
-                    // This is only for validating a token before converting it to a REST token (or uploading images)
                     Guid = socketUser?.id.ToString() ?? Guid.NewGuid().ToString(),
                     ClientType = User.ClientTypes.WebsocketConnection,
                     discord_info = new User.DiscordInfo
@@ -561,8 +509,6 @@ namespace TournamentAssistantServer
             }
             catch (Exception)
             {
-                // Logger.Error($"Failed to validate token as BeatKhana websocket:");
-                // Logger.Error(e.Message);
             }
 
             user = null;
@@ -571,6 +517,8 @@ namespace TournamentAssistantServer
 
         private bool VerifyBeatKhanaGameTokenAsPlayer(string token, ConnectedUser socketUser, out User user, bool allowSocketlessPlayer = false)
         {
+            user = null;
+            if (_beatKhanaPublicKey == null) return false;
             try
             {
                 if (socketUser == null && !allowSocketlessPlayer)
@@ -592,7 +540,6 @@ namespace TournamentAssistantServer
                 };
 
                 IdentityModelEventSource.ShowPII = true;
-                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
                 var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
                 var claims = ((JwtSecurityToken)validatedToken).Claims;
 
@@ -636,8 +583,6 @@ namespace TournamentAssistantServer
             }
             catch (Exception)
             {
-                // Logger.Error($"Failed to validate token as BeatKhana game token:");
-                // Logger.Error(e.Message);
             }
 
             user = null;
@@ -646,6 +591,8 @@ namespace TournamentAssistantServer
 
         private bool VerifyAsPlayer(string token, ConnectedUser socketUser, out User user, bool allowSocketlessPlayer = false)
         {
+            user = null;
+            if (_pluginPublicKey == null) return false;
             try
             {
                 if (socketUser == null && !allowSocketlessPlayer)
@@ -654,7 +601,6 @@ namespace TournamentAssistantServer
                     return false;
                 }
 
-                // Create a token validation parameters object with the signing credentials
                 var validationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
@@ -663,12 +609,10 @@ namespace TournamentAssistantServer
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = "ta_plugin",
                     ValidAudience = "ta_users",
-                    IssuerSigningKey = new X509SecurityKey(_pluginCert),
+                    IssuerSigningKey = _pluginPublicKey,
                 };
 
-                // Verify the token and extract the claims
                 IdentityModelEventSource.ShowPII = true;
-                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
                 var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
                 var claims = ((JwtSecurityToken)validatedToken).Claims;
 
@@ -699,17 +643,16 @@ namespace TournamentAssistantServer
             }
             catch (Exception)
             {
-                //Logger.Error($"Failed to validate token as player:");
-                //Logger.Error(e.Message);
             }
 
             user = null;
             return false;
         }
 
-#if true
         private bool VerifyAsMockPlayer(string token, ConnectedUser socketUser, out User user, bool allowSocketlessPlayer = false)
         {
+            user = null;
+            if (_mockPublicKey == null) return false;
             try
             {
                 if (socketUser == null && !allowSocketlessPlayer)
@@ -717,7 +660,7 @@ namespace TournamentAssistantServer
                     user = null;
                     return false;
                 }
-                // Create a token validation parameters object with the signing credentials
+
                 var validationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
@@ -726,12 +669,10 @@ namespace TournamentAssistantServer
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = "ta_plugin_mock",
                     ValidAudience = "ta_users",
-                    IssuerSigningKey = new X509SecurityKey(_mockCert),
+                    IssuerSigningKey = _mockPublicKey,
                 };
 
-                // Verify the token and extract the claims
                 IdentityModelEventSource.ShowPII = true;
-                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
                 var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
                 var claims = ((JwtSecurityToken)validatedToken).Claims;
 
@@ -761,12 +702,5 @@ namespace TournamentAssistantServer
             user = null;
             return false;
         }
-#else
-        private bool VerifyAsMockPlayer(string token, ConnectedUser socketUser, out User user)
-        {
-            user = null;
-            return false;
-        }
-#endif
     }
 }

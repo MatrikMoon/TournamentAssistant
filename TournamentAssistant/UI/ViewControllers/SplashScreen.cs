@@ -3,6 +3,7 @@
 using BeatSaberMarkupLanguage.Attributes;
 using BeatSaberMarkupLanguage.ViewControllers;
 using TMPro;
+using TournamentAssistant.UI;
 using UnityEngine;
 
 namespace TournamentAssistant.UI.ViewControllers
@@ -22,12 +23,16 @@ namespace TournamentAssistant.UI.ViewControllers
         [UIComponent("title-text")]
         private TextMeshProUGUI titleText;
 
+        [UIComponent("saber-warning-text")]
+        private TextMeshProUGUI saberWarningText;
+
         [UIValue("title-text-string")]
         private string _titleText;
 
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             base.DidActivate(firstActivation, addedToHierarchy, screenSystemEnabling);
+            if (firstActivation) SaberSharingWarning.Attach(this, saberWarningText);
             BackgroundOpacity();
         }
 

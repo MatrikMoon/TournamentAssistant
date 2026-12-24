@@ -29,7 +29,11 @@ namespace TournamentAssistant.UI.ViewControllers
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             base.DidActivate(firstActivation, addedToHierarchy, screenSystemEnabling);
+#if BS_1_39_1_OR_NEWER
+            tournamentList.TableView.ClearSelection();
+#else
             tournamentList.tableView.ClearSelection();
+#endif
         }
 
         public void SetTournaments(List<Tournament> tournaments)
@@ -38,7 +42,11 @@ namespace TournamentAssistant.UI.ViewControllers
             {
                 this.tournaments.Clear();
                 this.tournaments.AddRange(tournaments.Select(x => new TournamentListItem(x)));
+#if BS_1_39_1_OR_NEWER
+                tournamentList?.TableView.ReloadData();
+#else
                 tournamentList?.tableView.ReloadData();
+#endif
             }
         }
 
@@ -51,7 +59,11 @@ namespace TournamentAssistant.UI.ViewControllers
         [UIAction("#post-parse")]
         private void PostParse()
         {
+#if BS_1_39_1_OR_NEWER
+            tournamentList?.TableView.ReloadData();
+#else
             tournamentList?.tableView.ReloadData();
+#endif
         }
     }
 }

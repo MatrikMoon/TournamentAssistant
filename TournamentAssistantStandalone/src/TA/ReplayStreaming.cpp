@@ -1,6 +1,7 @@
 #include "TA/ReplayStreaming.hpp"
 
 #include "TA/Client.hpp"
+#include "TA/SaberSharing.hpp"
 #include "main.hpp"
 
 #include "GlobalNamespace/AudioTimeSyncController.hpp"
@@ -282,9 +283,17 @@ namespace TA::ReplayStreaming {
         encodeColor(eventScratch, leftColor); message(metadata, 18, eventScratch);
         encodeColor(eventScratch, rightColor); message(metadata, 19, eventScratch);
         Bytes start; integer(start, 1, 1); message(start, 2, player); message(start, 3, beatmap); integer(start, 9, nowMs()); string(start, 11, id()); message(start, 13, metadata);
-        appendExtension(start, "scoresaber.play-settings", playSettings(setup, leftColor, rightColor, jumpDistance, environment));
+        appendExtension(start, "ta.play-settings", playSettings(setup, leftColor, rightColor, jumpDistance, environment));
         auto hsv = hsvProfile();
         if (!hsv.empty()) appendExtension(start, "ta.hsv-profile", hsv);
+        // If the player shares sabers, the upload was kicked off when the song loaded; send the reference so the
+        // server can hand it to viewers, including ones that join mid-stream. A saber still uploading is left out.
+        SaberSharing::prepare();
+        if (auto saber = SaberSharing::completedReference(); saber && saber->hasGuid()) {
+            auto json = saber->toJson();
+            appendExtension(start, SaberSharing::kLiveExtensionId, Bytes(json.begin(), json.end()));
+            PaperLogger.info("TA live replay includes shared saber {}", saber->guid);
+        }
         sendBody(10, start);
         PaperLogger.info("TA live replay started stream='{}'", streamId);
     }

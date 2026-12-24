@@ -234,35 +234,41 @@ namespace TournamentAssistant.UI.FlowCoordinators
             }
         }
 
+        // False while something has to be answered before connecting; whatever asks then calls StartConnecting itself
+        protected virtual bool ConnectsWhenOpened => true;
+
         protected override void TransitionDidFinish()
         {
             base.TransitionDidFinish();
 
-            if (!_didAttemptConnectionYet)
+            if (ConnectsWhenOpened) StartConnecting();
+        }
+
+        protected void StartConnecting()
+        {
+            if (_didAttemptConnectionYet) return;
+            _didAttemptConnectionYet = true;
+
+            SetBackButtonVisibility(true);
+            SetBackButtonInteractivity(false);
+
+            //TODO: Review whether this could cause issues. Probably need debouncing or something similar
+            Task.Run(async () =>
             {
-                _didAttemptConnectionYet = true;
-
-                SetBackButtonVisibility(true);
-                SetBackButtonInteractivity(false);
-
-                //TODO: Review whether this could cause issues. Probably need debouncing or something similar
-                Task.Run(async () =>
+                // If anything throws before we get to connect, neither connect event fires,
+                // so we have to give the back button back ourselves or it's locked for good
+                try
                 {
-                    // If anything throws before we get to connect, neither connect event fires,
-                    // so we have to give the back button back ourselves or it's locked for good
-                    try
-                    {
-                        var user = await GetUserInfo.GetUserAsync();
-                        await ActivateClient(user.userName, user.platformUserId);
-                    }
-                    catch (Exception e)
-                    {
-                        Logger.Error($"Failed to start the client: {e}");
-                        SetBackButtonInteractivity(true);
-                        await FailedToConnectToServer(null);
-                    }
-                });
-            }
+                    var user = await GetUserInfo.GetUserAsync();
+                    await ActivateClient(user.userName, user.platformUserId);
+                }
+                catch (Exception e)
+                {
+                    Logger.Error($"Failed to start the client: {e}");
+                    SetBackButtonInteractivity(true);
+                    await FailedToConnectToServer(null);
+                }
+            });
         }
 
         private async Task Client_ConnectedToServer(Response.Connect response)
@@ -281,7 +287,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
         {
             if (Client == null || Client?.Connected == false)
             {
-                Client = new PluginClient(Server.Address, Server.Port);
+                Client = new PluginClient(Server.Address, Server.WebsocketPort);
                 Client.SetPluginList(Plugin.GetPluginList());
                 Client.SetAuthToken(TAAuthLibraryWrapper.GetToken(username, userId));
                 _didCreateClient = true;

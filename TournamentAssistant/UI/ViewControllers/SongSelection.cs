@@ -26,7 +26,11 @@ namespace TournamentAssistant.UI.ViewControllers
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             base.DidActivate(firstActivation, addedToHierarchy, screenSystemEnabling);
+#if BS_1_39_1_OR_NEWER
+            songList.TableView.ClearSelection();
+#else
             songList.tableView.ClearSelection();
+#endif
         }
 
         protected override void DidDeactivate(bool removedFromHierarchy, bool screenSystemDisabling)
@@ -66,7 +70,11 @@ namespace TournamentAssistant.UI.ViewControllers
             this.maps.Clear();
             this.maps.AddRange(maps.Select(x => new SongListItem(x)));
 
+#if BS_1_39_1_OR_NEWER
+            songList?.TableView.ReloadData();
+#else
             songList?.tableView.ReloadData();
+#endif
         }
 
         [UIAction("song-selected")]

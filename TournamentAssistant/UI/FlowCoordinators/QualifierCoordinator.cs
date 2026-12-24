@@ -7,6 +7,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using TournamentAssistant.UI.ViewControllers;
+using TournamentAssistant.UI;
 using TournamentAssistant.Utilities;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Utilities;
@@ -35,9 +36,14 @@ namespace TournamentAssistant.UI.FlowCoordinators
         private bool IsPractice { get; set; } = false;
 
         private Map _currentMap;
+#if BS_1_39_1_OR_NEWER
+        private BeatmapLevel _lastPlayedBeatmapLevel;
+        private BeatmapKey? _lastPlayedKey;
+#else
         private IBeatmapLevel _lastPlayedBeatmapLevel;
         private BeatmapCharacteristicSO _lastPlayedCharacteristic;
         private BeatmapDifficulty _lastPlayedDifficulty;
+#endif
 
         private PlayerDataModel _playerDataModel;
         private MenuLightsManager _menuLightsManager;
@@ -100,10 +106,14 @@ namespace TournamentAssistant.UI.FlowCoordinators
             {
                 toggle.gameObject.SetActive(false);
             }
+
+            ShareSabersModifier.Add(controller, Client);
         }
 
         private void ReenableDisallowedModifierToggles(GameplayModifiersPanelController controller)
         {
+            ShareSabersModifier.Remove();
+
             var toggles = controller.GetField<GameplayModifierToggle[]>("_gameplayModifierToggles");
 
             if (toggles != null)
@@ -140,6 +150,24 @@ namespace TournamentAssistant.UI.FlowCoordinators
             }
         }
 
+#if BS_1_39_1_OR_NEWER
+        private void SongDetail_didPressPracticeButtonEvent(BeatmapKey key, BeatmapLevel level)
+        {
+            IsPractice = true;
+            PlaySong(key, level);
+        }
+
+        private void SongDetail_didPressPlayButtonEvent(BeatmapKey key, BeatmapLevel level)
+        {
+            IsPractice = false;
+            PlaySong(key, level);
+        }
+
+        private void PlaySong(BeatmapKey key, BeatmapLevel level)
+        {
+            _lastPlayedBeatmapLevel = level;
+            _lastPlayedKey = key;
+#else
         private void SongDetail_didPressPracticeButtonEvent(IBeatmapLevel level, BeatmapCharacteristicSO characteristic, BeatmapDifficulty difficulty)
         {
             IsPractice = true;
@@ -157,6 +185,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
             _lastPlayedBeatmapLevel = level;
             _lastPlayedCharacteristic = characteristic;
             _lastPlayedDifficulty = difficulty;
+#endif
 
             var playerData = Resources.FindObjectsOfTypeAll<PlayerDataModel>().First().playerData;
             var playerSettings = playerData.playerSpecificSettings;
@@ -183,7 +212,12 @@ namespace TournamentAssistant.UI.FlowCoordinators
                         _currentMap.GameplayParameters.PlayerSettings.Options.HasFlag(PlayerOptions.ArcsHapticFeedback),
                         (ArcVisibilityType)_currentMap.GameplayParameters.PlayerSettings.arc_visibility_type,
                         _currentMap.GameplayParameters.PlayerSettings.Options.HasFlag(PlayerOptions.StaticLights) ? EnvironmentEffectsFilterPreset.NoEffects : EnvironmentEffectsFilterPreset.AllEffects,
+#if BS_1_34_2_OR_NEWER
+                        _currentMap.GameplayParameters.PlayerSettings.Options.HasFlag(PlayerOptions.StaticLights) ? EnvironmentEffectsFilterPreset.NoEffects : EnvironmentEffectsFilterPreset.AllEffects,
+                        0.7f
+#else
                         _currentMap.GameplayParameters.PlayerSettings.Options.HasFlag(PlayerOptions.StaticLights) ? EnvironmentEffectsFilterPreset.NoEffects : EnvironmentEffectsFilterPreset.AllEffects
+#endif
                     );
             }
 
@@ -214,9 +248,22 @@ namespace TournamentAssistant.UI.FlowCoordinators
 
             PrePlaySetup();
 
+#if BS_1_39_1_OR_NEWER
+            SongUtils.PlaySong(key, playerData.overrideEnvironmentSettings, colorScheme, false, gameplayModifiers, playerSettings, SongFinished, SongRestarted);
+#else
             SongUtils.PlaySong(level, characteristic, difficulty, playerData.overrideEnvironmentSettings, colorScheme, gameplayModifiers, playerSettings, SongFinished, SongRestarted);
+#endif
         }
 
+#if BS_1_39_1_OR_NEWER
+        private void SongSelection_SongSelected(Map map)
+        {
+            _currentMap = map;
+
+            PresentViewController(_songDetail, () =>
+            {
+                _songDetail.SetSelectedSong(map);
+#else
         private async void SongSelection_SongSelected(Map map)
         {
             _currentMap = map;
@@ -226,6 +273,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
             PresentViewController(_songDetail, () =>
             {
                 _songDetail.SetSelectedSong(loadedLevel, map);
+#endif
 
                 _gameplaySetupViewController.Setup(true, true, true, false, PlayerSettingsPanelController.PlayerSettingsPanelLayout.Singleplayer);
                 SetLeftScreenViewController(_gameplaySetupViewController, ViewController.AnimationType.In);
@@ -259,7 +307,11 @@ namespace TournamentAssistant.UI.FlowCoordinators
         {
             _resultsViewController.continueButtonPressedEvent -= ResultsViewController_continueButtonPressedEvent;
             _menuLightsManager.SetColorPreset(_defaultLights, true);
+#if BS_1_39_1_OR_NEWER
+            DismissViewController(_resultsViewController, finishedCallback: () => PlaySong(_lastPlayedKey.Value, _lastPlayedBeatmapLevel));
+#else
             DismissViewController(_resultsViewController, finishedCallback: () => PlaySong(_lastPlayedBeatmapLevel, _lastPlayedCharacteristic, _lastPlayedDifficulty));
+#endif
         }
 
         public void SongRestarted(LevelScenesTransitionSetupDataSO levelScenesTransitionSetupData, LevelCompletionResults results)
@@ -273,10 +325,18 @@ namespace TournamentAssistant.UI.FlowCoordinators
             Behaviors.ReplayStreamer.Complete(results);
             Behaviors.ReplayRecorder.Complete(results);
 
+#if BS_1_39_1_OR_NEWER
+            var map = standardLevelScenesTransitionSetupData.beatmapLevel;
+            var key = standardLevelScenesTransitionSetupData.beatmapKey;
+            var transformedMap = standardLevelScenesTransitionSetupData.transformedBeatmapData;
+            var localPlayer = _playerDataModel.playerData;
+            var localResults = localPlayer.GetOrCreatePlayerLevelStatsData(map.levelID, key.difficulty, key.beatmapCharacteristic);
+#else
             var map = standardLevelScenesTransitionSetupData.difficultyBeatmap;
             var transformedMap = standardLevelScenesTransitionSetupData.transformedBeatmapData;
             var localPlayer = _playerDataModel.playerData;
             var localResults = localPlayer.GetPlayerLevelStatsData(map.level.levelID, map.difficulty, map.parentDifficultyBeatmapSet.beatmapCharacteristic);
+#endif
             var highScore = localResults.highScore < results.modifiedScore;
 
             // Compute max possible modified score given provided data
@@ -295,14 +355,22 @@ namespace TournamentAssistant.UI.FlowCoordinators
                 if (results.levelEndStateType == LevelCompletionResults.LevelEndStateType.Cleared)
                 {
                     _menuLightsManager.SetColorPreset(_scoreLights, true);
+#if BS_1_39_1_OR_NEWER
+                    _resultsViewController.Init(results, transformedMap, key, map, false, highScore);
+#else
                     _resultsViewController.Init(results, transformedMap, map, false, highScore);
+#endif
                     _resultsViewController.continueButtonPressedEvent += ResultsViewController_continueButtonPressedEvent;
                     _resultsViewController.restartButtonPressedEvent += ResultsViewController_restartButtonPressedEvent;
                 }
                 else if (results.levelEndStateType == LevelCompletionResults.LevelEndStateType.Failed)
                 {
                     _menuLightsManager.SetColorPreset(_redLights, true);
+#if BS_1_39_1_OR_NEWER
+                    _resultsViewController.Init(results, transformedMap, key, map, false, highScore);
+#else
                     _resultsViewController.Init(results, transformedMap, map, false, highScore);
+#endif
                     _resultsViewController.continueButtonPressedEvent += ResultsViewController_continueButtonPressedEvent;
                     _resultsViewController.restartButtonPressedEvent += ResultsViewController_restartButtonPressedEvent;
                 }

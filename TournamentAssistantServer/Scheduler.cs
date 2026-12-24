@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TournamentAssistantServer.Database;
+using TournamentAssistantServer.FileStorage;
 using TournamentAssistantServer.Replays;
 using TournamentAssistantServer.Utilities;
 using TournamentAssistantShared;
@@ -19,11 +20,13 @@ namespace TournamentAssistantServer
         private readonly DatabaseService _databaseService;
         private readonly ReplayStorage _replayStorage;
         private readonly ReplayUploads _replayUploads;
+        private readonly SaberUploads _saberUploads;
         private Timer _timer;
         private int _running;
 
-        public Scheduler(StateManager stateManager, DatabaseService databaseService, ReplayStorage replayStorage, ReplayUploads replayUploads)
+        public Scheduler(StateManager stateManager, DatabaseService databaseService, ReplayStorage replayStorage, ReplayUploads replayUploads, SaberUploads saberUploads)
         {
+            _saberUploads = saberUploads;
             _stateManager = stateManager;
             _databaseService = databaseService;
             _replayStorage = replayStorage;
@@ -45,6 +48,7 @@ namespace TournamentAssistantServer
                 await HideInactiveTournaments();
                 await RemoveOldReplays();
                 _replayUploads.DiscardStale();
+                _saberUploads.DiscardStale();
             }
             catch (Exception e)
             {

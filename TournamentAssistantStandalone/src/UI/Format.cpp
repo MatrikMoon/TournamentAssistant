@@ -44,7 +44,7 @@ namespace TA::UI::Format {
 
     std::string tournamentSubtitle(Tournament const& tournament) {
         if (!tournament.server.name.empty()) return tournament.server.name;
-        if (!tournament.server.address.empty()) return tournament.server.address + ":" + std::to_string(tournament.server.port);
+        if (!tournament.server.address.empty()) return tournament.server.address + ":" + std::to_string(tournament.server.websocketPort);
         return plural(tournament.users.size(), "player", "players") + " · " +
                plural(tournament.matches.size(), "match", "matches") + " · " +
                plural(tournament.qualifiers.size(), "qualifier", "qualifiers");

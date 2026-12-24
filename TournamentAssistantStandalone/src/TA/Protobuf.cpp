@@ -375,6 +375,18 @@ namespace TA::Proto {
                     writeMessage(out, 78, submit);
                     break;
                 }
+                case RequestKind::SubmitSaber: {
+                    Bytes submit;
+                    writeString(submit, 1, request.uploadId);
+                    writeString(submit, 2, request.saberGuid);
+                    writeString(submit, 3, request.fileName);
+                    writeInt(submit, 4, request.chunkIndex);
+                    writeInt(submit, 5, request.chunkCount);
+                    writeInt(submit, 6, request.totalSize);
+                    writeBytes(submit, 7, request.data);
+                    writeMessage(out, 81, submit);
+                    break;
+                }
                 default:
                     break;
             }
@@ -1294,6 +1306,20 @@ namespace TA::Proto {
                             }
                         } else reader.skip(wire);
                         break;
+                    case 43:
+                        response.kind = ResponseKind::SubmitSaber;
+                        if (wire == kWireLength && reader.readBytes(bytes)) {
+                            Reader submit(bytes);
+                            uint32_t subField = 0, subWire = 0;
+                            while (!submit.eof() && submit.next(subField, subWire)) {
+                                if (subField == 1 && subWire == kWireLength) submit.readString(response.message);
+                                else if (subField == 2 && subWire == kWireLength) submit.readString(response.saberGuid);
+                                else if (subField == 3 && subWire == kWireVarint && submit.readVarint(value)) response.saberComplete = value != 0;
+                                else if (subField == 4 && subWire == kWireLength) submit.readString(response.saberDownloadUrl);
+                                else submit.skip(subWire);
+                            }
+                        } else reader.skip(wire);
+                        break;
                     case 30:
                         if (wire == kWireLength && reader.readBytes(bytes)) {
                             Reader permission(bytes);
@@ -1556,21 +1582,5 @@ namespace TA::Proto {
             }
         }
         return packet;
-    }
-
-    std::vector<uint8_t> wrapPacket(Packet const& packet) {
-        auto payload = encodePacket(packet);
-        std::vector<uint8_t> out{'m', 'o', 'o', 'n'};
-        uint32_t size = uint32_t(payload.size());
-        out.push_back(uint8_t(size & 0xff));
-        out.push_back(uint8_t((size >> 8) & 0xff));
-        out.push_back(uint8_t((size >> 16) & 0xff));
-        out.push_back(uint8_t((size >> 24) & 0xff));
-        out.insert(out.end(), payload.begin(), payload.end());
-        return out;
-    }
-
-    std::optional<Packet> unwrapPacket(std::vector<uint8_t> const& payload) {
-        return decodePacket(payload);
     }
 }

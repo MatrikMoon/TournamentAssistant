@@ -37,16 +37,11 @@ $pluginArtifactsDir = if ($OutputDirectory) {
     Join-Path $artifactsRoot "Plugin"
 }
 
-$branches = @(
-    @{ Branch = "master"; Version = "1.29.1" },
-    @{ Branch = "ssl-tauri-discord-1.34.2"; Version = "1.34.2" },
-    @{ Branch = "ssl-tauri-discord-1.39.1"; Version = "1.39.1" },
-    @{ Branch = "ssl-tauri-discord-1.40.8"; Version = "1.40.8" },
-    @{ Branch = "ssl-tauri-discord-1.41.1"; Version = "1.41.1" },
-    @{ Branch = "ssl-tauri-discord-1.42.0"; Version = "1.42.0" }
-)
+# Every game version is built from the same source tree; the project picks the version-specific code and
+# references from its GameVersion property.
+$versions = @("1.29.1", "1.34.2", "1.39.1", "1.40.8", "1.41.1", "1.42.0")
 if ($GameVersion -ne "All") {
-    $branches = @($branches | Where-Object { $_.Version -eq $GameVersion })
+    $versions = @($GameVersion)
 }
 
 function Write-Section {
@@ -95,14 +90,6 @@ function Get-GitOutput([string[]]$Arguments, [string]$WorkingDirectory = $repoRo
         throw "git $($Arguments -join ' ') failed: $($output -join [Environment]::NewLine)"
     }
     return $output
-}
-
-function Resolve-VersionCommit([string]$Branch) {
-    foreach ($ref in @("refs/heads/$Branch", "refs/remotes/origin/$Branch")) {
-        $commit = & git -C $repoRoot rev-parse --verify --quiet "$ref^{commit}"
-        if ($LASTEXITCODE -eq 0) { return $commit }
-    }
-    throw "Missing version branch $Branch. Fetch it from origin before building."
 }
 
 function Resolve-References([string]$Version) {
@@ -278,11 +265,9 @@ Require-Command "git"
 if (-not $NoBuild) { Require-Command "dotnet" }
 if (-not $SkipUi -and -not $NoBuild) { Require-Command "npm" }
 
-$sourceCommit = $null
-if (-not $NoMerge -or (-not $SkipUi -and -not $NoBuild)) {
-    $sourceRef = if ($SourceBranch) { $SourceBranch } else { "HEAD" }
-    $sourceCommit = Get-GitOutput @("rev-parse", "--verify", "--end-of-options", "$sourceRef^{commit}")
-}
+if ($NoMerge) { Write-Warning "-NoMerge no longer does anything: there are no version branches to merge." }
+$sourceRef = if ($SourceBranch) { $SourceBranch } else { "HEAD" }
+$sourceCommit = Get-GitOutput @("rev-parse", "--verify", "--end-of-options", "$sourceRef^{commit}")
 if (-not $SkipUi -and -not $NoBuild) { Build-Ui $sourceCommit }
 
 $constants = Get-DeploymentConstants
@@ -300,16 +285,9 @@ try {
         throw "NuGet packages directory is missing: $packages"
     }
 
-    foreach ($entry in $branches) {
-        $branch = $entry.Branch
-        $version = $entry.Version
-        Write-Section "Branch: $branch | Version: $version"
-        $commit = Resolve-VersionCommit $branch
-        $tree = $commit
-        if (-not $NoMerge -and $commit -ne $sourceCommit) {
-            $merge = @(Get-GitOutput @("merge-tree", "--write-tree", $commit, $sourceCommit))
-            $tree = $merge[0]
-        }
+    foreach ($version in $versions) {
+        Write-Section "Version: $version | Source: $sourceCommit"
+        $tree = $sourceCommit
 
         $stage = Join-Path $runDirectory $version
         Export-PluginSource $tree $stage $runDirectory $version
@@ -322,7 +300,7 @@ try {
         New-Item -ItemType $linkType -Path $packageLink -Target $packages | Out-Null
         $packageLinks += $packageLink
         $project = Join-Path $stage "TournamentAssistant/TournamentAssistant.csproj"
-        Run-Step $stage "dotnet" @("build", $project, "-c", "Release", "-p:BeatSaberDir=$beatSaberDir")
+        Run-Step $stage "dotnet" @("build", $project, "-c", "Release", "-p:GameVersion=$version", "-p:BeatSaberDir=$beatSaberDir")
 
         $builtDll = Join-Path $stage "TournamentAssistant/bin/Release/TournamentAssistant.dll"
         if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) { throw "Build output missing: $builtDll" }

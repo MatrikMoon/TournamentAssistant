@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
+using TournamentAssistant.Behaviors;
 using TournamentAssistantShared;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -16,7 +17,16 @@ namespace TournamentAssistant.Utilities
 {
     public class SongDownloader
     {
-        private static string beatSaverDownloadUrl = "https://cdn.beatsaver.com/";
+        // BeatSaver serves the same zips from both. One of them failing (an outage, a bad edge node) shouldn't fail the match
+        private static readonly string[] beatSaverDownloadUrls = { "https://cdn.beatsaver.com/", "https://r2cdn.beatsaver.com/" };
+        private static readonly float[] retryDelays = { 1f, 3f };
+
+        private class DownloadAttempt
+        {
+            public byte[] data;
+            public string error;
+            public bool notFound;
+        }
 
         public static void DownloadSong(string levelId, bool refreshWhenDownloaded = true, Action<string, bool> songDownloaded = null, Action<string, float> downloadProgressChanged = null, string customHostUrl = null)
         {
@@ -41,7 +51,11 @@ namespace TournamentAssistant.Utilities
             if (refreshWhenDownloaded && results.Any(x => x.succeeded))
             {
                 var refreshed = false;
+#if BS_1_39_1_OR_NEWER
+                Action<Loader, ConcurrentDictionary<string, BeatmapLevel>> songsLoaded = (_, __) => refreshed = true;
+#else
                 Action<Loader, ConcurrentDictionary<string, CustomPreviewBeatmapLevel>> songsLoaded = (_, __) => refreshed = true;
+#endif
 
                 Loader.SongsLoadedEvent += songsLoaded;
                 Loader.Instance.RefreshSongs(false);
@@ -65,53 +79,35 @@ namespace TournamentAssistant.Utilities
             // Skip the download and let the refresh pick it up
             if (!IsSongOnDisk(customSongPath))
             {
-                var songUrl = $"{beatSaverDownloadUrl}{hash}.zip";
-
-                if (!string.IsNullOrEmpty(customHostUrl))
+                byte[] zipData = null;
+                foreach (var songUrl in CandidateUrls(hash, customHostUrl))
                 {
-                    songUrl = $"{customHostUrl}{hash.ToUpper()}.zip";
+                    for (var attempt = 0; attempt <= retryDelays.Length && zipData == null; attempt++)
+                    {
+                        if (attempt > 0) yield return new WaitForSecondsRealtime(retryDelays[attempt - 1]);
+
+                        var download = new DownloadAttempt();
+                        yield return SharedCoroutineStarter.instance.StartCoroutine(DownloadZip(songUrl, levelId, downloadProgressChanged, download));
+                        if (download.data != null)
+                        {
+                            zipData = download.data;
+                            break;
+                        }
+
+                        Logger.Warning($"Downloading song {hash} from {songUrl} failed: {download.error}");
+
+                        // The map isn't on this host, trying again won't change that
+                        if (download.notFound) break;
+                    }
+
+                    if (zipData != null) break;
                 }
 
-                byte[] zipData;
-                using (var www = UnityWebRequest.Get(songUrl))
+                if (zipData == null)
                 {
-                    www.SetRequestHeader("user-agent", Constants.NAME);
-                    var asyncRequest = www.SendWebRequest();
-
-                    var timeout = false;
-                    var timeSinceProgress = 0f;
-                    var lastProgress = 0f;
-
-                    while (!asyncRequest.isDone)
-                    {
-                        yield return null;
-
-                        if (lastProgress != asyncRequest.progress)
-                        {
-                            lastProgress = asyncRequest.progress;
-                            timeSinceProgress = 0f;
-                            downloadProgressChanged?.Invoke(levelId, asyncRequest.progress);
-                        }
-                        else
-                        {
-                            timeSinceProgress += Time.deltaTime;
-                            if (timeSinceProgress >= 15f)
-                            {
-                                www.Abort();
-                                timeout = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (www.isNetworkError || www.isHttpError || timeout)
-                    {
-                        Logger.Error($"Error downloading song {hash}: {(timeout ? "timed out" : www.error)}");
-                        songDownloaded?.Invoke(levelId, false);
-                        yield break;
-                    }
-
-                    zipData = www.downloadHandler.data;
+                    Logger.Error($"Error downloading song {hash} from every host");
+                    songDownloaded?.Invoke(levelId, false);
+                    yield break;
                 }
 
                 // extract off the main thread to avoid freezing the game
@@ -128,6 +124,74 @@ namespace TournamentAssistant.Utilities
             }
 
             songDownloaded?.Invoke(levelId, true);
+        }
+
+        private static IEnumerable<string> CandidateUrls(string hash, string customHostUrl)
+        {
+            if (!string.IsNullOrEmpty(customHostUrl)) yield return $"{customHostUrl}{hash.ToUpper()}.zip";
+            foreach (var host in beatSaverDownloadUrls) yield return $"{host}{hash}.zip";
+        }
+
+        private static IEnumerator DownloadZip(string songUrl, string levelId, Action<string, float> downloadProgressChanged, DownloadAttempt download)
+        {
+            using (var www = UnityWebRequest.Get(songUrl))
+            {
+                www.SetRequestHeader("user-agent", Constants.NAME);
+                var asyncRequest = www.SendWebRequest();
+
+                var timeout = false;
+                var timeSinceProgress = 0f;
+                var lastProgress = 0f;
+
+                while (!asyncRequest.isDone)
+                {
+                    yield return null;
+
+                    if (lastProgress != asyncRequest.progress)
+                    {
+                        lastProgress = asyncRequest.progress;
+                        timeSinceProgress = 0f;
+                        downloadProgressChanged?.Invoke(levelId, asyncRequest.progress);
+                    }
+                    else
+                    {
+                        timeSinceProgress += Time.deltaTime;
+                        if (timeSinceProgress >= 15f)
+                        {
+                            www.Abort();
+                            timeout = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (timeout)
+                {
+                    download.error = "timed out";
+                    yield break;
+                }
+
+#if BS_1_34_2_OR_NEWER
+                if (www.result != UnityWebRequest.Result.Success)
+#else
+                if (www.isNetworkError || www.isHttpError)
+#endif
+                {
+                    download.error = www.error;
+                    download.notFound = www.responseCode == 404;
+                    yield break;
+                }
+
+                // A captive portal or an error page can answer 200 with HTML
+                var data = www.downloadHandler.data;
+                if (data == null || data.Length < 4 || data[0] != 'P' || data[1] != 'K' || data[2] != 3 || data[3] != 4)
+                {
+                    download.error = "the answer wasn't a zip";
+                    yield break;
+                }
+
+                download.data = data;
+            }
         }
 
         private static bool IsSongOnDisk(string customSongPath)
@@ -156,6 +220,16 @@ namespace TournamentAssistant.Utilities
             catch (Exception e)
             {
                 Logger.Error($"Unable to extract song! Exception: {e}");
+
+                // A half-extracted folder can already hold Info.dat, and then the next download would skip it
+                try
+                {
+                    if (Directory.Exists(customSongPath)) Directory.Delete(customSongPath, true);
+                }
+                catch (Exception cleanupError)
+                {
+                    Logger.Warning($"Unable to clean up the failed extraction! Exception: {cleanupError}");
+                }
                 return false;
             }
 

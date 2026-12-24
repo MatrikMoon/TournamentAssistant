@@ -67,3 +67,6 @@ extern.cmake
 
 # QMOD Schema
 mod.json.schema
+
+# Vendored sources: wslay keeps its upstream lib/ folder, which the NDK rule above would hide
+!vendor/wslay/lib/

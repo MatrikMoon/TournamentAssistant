@@ -40,7 +40,7 @@ namespace TournamentAssistant.UI.CustomListItems
         {
             this.tournament = tournament;
             tournamentName = tournament.Settings.TournamentName;
-            tournamentDetails = tournament.Server.Name ?? $"{tournament.Server.Address}:{tournament.Server.Port}";
+            tournamentDetails = tournament.Server.Name ?? $"{tournament.Server.Address}:{tournament.Server.WebsocketPort}";
         }
 
         [UIAction("#post-parse")]

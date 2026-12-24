@@ -221,7 +221,7 @@ public class Program
             var existingPath = args[1];
             await UpdateTaui(existingPath);
         }
-        else if (args[0] == "-plugin" || args[0] == "-plugin134" || args[0] == "-plugin1391" || args[0] == "-plugin1408") // TAUpdater.exe -plugin [path to Beat Saber installation] [beat saber command line args, for relaunch]
+        else if (PluginVersionFromFlag(args[0]) is string version) // TAUpdater.exe -plugin [path to Beat Saber installation] [beat saber command line args, for relaunch]
         {
             var beatSaberDirectory = args[1];
             beatSaberDirectory = Path.GetFullPath(beatSaberDirectory);
@@ -234,36 +234,22 @@ public class Program
             // Splitting this out because we can't trust beatSaberCommand to have the executable path escaped
             var beatSaberParameters = beatSaberCommand.Substring(beatSaberCommand.IndexOf("Beat Saber.exe ") + "Beat Saber.exe ".Length);
 
-            // Get the version number...
-            // Appended to file name when downloading update
-            // (ex: http://tournamentassistant.net/downloads/TournamentAssistant_1.34.2.dll)
-            var version = "1.29.1";
-            if (args[0] == "-plugin134")
-            {
-                version = "1.34.2";
-            }
-            else if (args[0] == "-plugin1391")
-            {
-                version = "1.39.1";
-            }
-            else if (args[0] == "-plugin1408")
-            {
-                version = "1.40.8";
-            }
-            else if (args[0] == "-plugin1411")
-            {
-                version = "1.41.1";
-            }
-            else if (args[0] == "-plugin1420")
-            {
-                version = "1.42.0";
-            }
-
             await UpdatePlugin(beatSaberDirectory, beatSaberParameters, version);
         }
 
         await Task.Delay(10000);
     }
+
+    private static string? PluginVersionFromFlag(string flag) => flag switch
+    {
+        "-plugin" => "1.29.1",
+        "-plugin134" => "1.34.2",
+        "-plugin1391" => "1.39.1",
+        "-plugin1408" => "1.40.8",
+        "-plugin1411" => "1.41.1",
+        "-plugin1420" => "1.42.0",
+        _ => null,
+    };
 
     private static async Task DownloadWithProgress(string url, string destinationPath)
     {

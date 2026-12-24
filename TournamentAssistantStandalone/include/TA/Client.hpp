@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TA/Models.hpp"
+#include "TA/WebSocket.hpp"
 
 #include "libcurl/shared/curl.h"
 
@@ -69,6 +70,9 @@ namespace TA {
         void sendReplayStream(std::vector<uint8_t> payload);
         // Sends a recorded replay in chunks on its own thread, each chunk waits for the server's answer
         void submitReplay(std::string tournamentId, std::string matchId, std::string fileName, std::vector<uint8_t> data);
+        // Uploads a custom saber in chunks on the calling thread, which must not be the main thread. Stops early when the server
+        // already has it. True once the server has the saber
+        bool submitSaber(std::string const& saberGuid, std::string const& fileName, std::vector<uint8_t> const& data, std::string& message, std::string& downloadUrl);
         void sendSongFinished(GameplayParameters const& parameters, SongCompletionType type, int32_t score, int32_t misses, int32_t badCuts, int32_t goodCuts, float endTime, int32_t maxScore, double accuracy);
 
     private:
@@ -101,7 +105,6 @@ namespace TA {
         static std::string qualifierKey(std::string const& eventId, std::string const& mapId);
 
         mutable std::mutex mutex_;
-        mutable std::mutex ioMutex_;
         std::mutex sendQueueMutex_;
         std::condition_variable sendQueueCondition_;
         std::deque<std::vector<uint8_t>> sendQueue_;
@@ -120,8 +123,8 @@ namespace TA {
         std::map<std::string, DownloadState> downloadStatesByLevel_;
         std::map<std::string, std::promise<Response>> pendingResponses_;
 
-        int socketFd_ = -1;
-        CURL* curl_ = nullptr;
+        // The connection to the server's WebSocket endpoint, one protobuf Packet per binary message
+        WebSocket socket_;
         std::atomic<bool> connected_{false};
         std::atomic<bool> connecting_{false};
         std::atomic<bool> stop_{false};

@@ -60,7 +60,11 @@ namespace TournamentAssistant.UI.CustomListItems
         private DownloadState downloadState = DownloadState.InProgress;
         private bool disposed;
 
+#if BS_1_39_1_OR_NEWER
+        public BeatmapLevel level;
+#else
         public IPreviewBeatmapLevel level;
+#endif
         private Sprite coverImageSprite;
         private bool coverImageLoading;
 
@@ -178,10 +182,17 @@ namespace TournamentAssistant.UI.CustomListItems
                         : string.Empty;
                     songBpmText.text = level != null ? Mathf.RoundToInt(level.beatsPerMinute).ToString() : string.Empty;
                     songDetailsText.richText = true;
+#if BS_1_39_1_OR_NEWER
+                    if (!string.IsNullOrEmpty(level?.allMappers?[0]))
+                    {
+                        songDetailsText.text += $" <size=80%>[{level?.allMappers?[0]}]</size>";
+                    }
+#else
                     if (!string.IsNullOrEmpty(level?.levelAuthorName))
                     {
                         songDetailsText.text += $" <size=80%>[{level?.levelAuthorName}]</size>";
                     }
+#endif
                     break;
                 case DownloadState.InProgress:
                     songNameText.text = "Loading...";
@@ -225,7 +236,11 @@ namespace TournamentAssistant.UI.CustomListItems
                 try
                 {
                     // This is the same borrowed Sprite used by Solo's LevelListTableCell.
+#if BS_1_39_1_OR_NEWER
+                    coverImageSprite = await level.previewMediaData.GetCoverSpriteAsync();
+#else
                     coverImageSprite = await level.GetCoverImageAsync(cancellationToken.Token);
+#endif
                 }
                 catch (OperationCanceledException) { return; }
                 finally

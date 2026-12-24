@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc.Routing;
 using TournamentAssistantServer.Database;
 using TournamentAssistantServer.PacketService.Attributes;
 using TournamentAssistantShared.Models;
-using TournamentAssistantShared.Sockets;
+using TournamentAssistantServer.Sockets;
 
 namespace TournamentAssistantServer.Utilities
 {

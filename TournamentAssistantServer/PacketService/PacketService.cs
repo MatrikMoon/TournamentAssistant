@@ -11,7 +11,6 @@ using TournamentAssistantServer.Utilities;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.Models.Packets;
-using TournamentAssistantShared.Sockets;
 using TournamentAssistantShared.Utilities;
 using Module = TournamentAssistantServer.PacketService.Models.Module;
 
@@ -87,6 +86,7 @@ namespace TournamentAssistantServer.PacketService
             AuthorizationService.TokenKind tokenKind = AuthorizationService.TokenKind.None;
             var tokenIsReadonly = packet.Token == "readonly";
             var tokenWasVerified = !tokenIsReadonly && AuthorizationService.VerifyUser(packet.Token, user, out userFromToken, out tokenKind);
+            if (tokenWasVerified && userFromToken?.ClientType == User.ClientTypes.Player) user.isGameClient = true;
 
             if (tokenIsReadonly)
             {
@@ -121,7 +121,8 @@ namespace TournamentAssistantServer.PacketService
                     {
                         Command = new Command
                         {
-                            DiscordAuthorize = OAuthServer.GetOAuthUrl(user.id.ToString())
+                            // Empty when Discord OAuth isn't configured (the usual case now that sign-in is BeatKhana)
+                            DiscordAuthorize = OAuthServer?.GetOAuthUrl(user.id.ToString()) ?? string.Empty
                         }
                     });
                     return;

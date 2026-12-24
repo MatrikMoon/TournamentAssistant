@@ -1,0 +1,11 @@
+﻿<vertical bg='round-rect-panel' pad='4' spacing='2' child-control-height='true' child-expand-height='false'
+          xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'
+          xsi:schemaLocation='https://monkeymanboy.github.io/BSML-Docs/ https://monkeymanboy.github.io/BSML-Docs/BSMLSchema.xsd'>
+  <text id='title-text' text='~title-text' align='Center' font-size='6'></text>
+  <text text='~question-text' align='Center' font-size='4.6' word-wrapping='true'></text>
+  <text text='~details-text' align='Center' font-size='3.2' word-wrapping='true' font-color='#FFFFFFBF'></text>
+  <horizontal spacing='4' pad-top='2'>
+    <button text='~yes-text' on-click='yes-pressed' pref-width='46' pref-height='10'></button>
+    <button text='~no-text' on-click='no-pressed' pref-width='46' pref-height='10'></button>
+  </horizontal>
+</vertical>

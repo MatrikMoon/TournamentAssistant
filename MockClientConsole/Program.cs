@@ -12,6 +12,7 @@ public static class Program
 
     private static readonly Random random = new();
 
+    private static bool _insecure;
     private static string _qualifierName;
     private static string _levelId;
     private static int _multipliedScore;
@@ -51,7 +52,12 @@ public static class Program
         var address = string.IsNullOrEmpty(addressArg)
             ? "server.tournamentassistant.net"
             : addressArg;
-        var port = string.IsNullOrEmpty(portArg) ? 8675 : int.Parse(portArg);
+        var port = string.IsNullOrEmpty(portArg)
+            ? Constants.MASTER_WEBSOCKET_PORT
+            : int.Parse(portArg);
+
+        // -insecure accepts any server certificate, for testing against a local server with a self-signed one
+        _insecure = Utilities.ParseArgs(argString, "insecure") != null;
         var tournamentName = string.IsNullOrEmpty(tournamentNameArg)
             ? "Moon's Test Tourney"
             : tournamentNameArg;
@@ -113,6 +119,7 @@ public static class Program
             }
 
             var client = new MockClient(address, port, tournamentName);
+            client.InsecureSkipCertificateValidation = _insecure;
             var token = GenerateMockToken(userId, userName);
             client.SetAuthToken(token);
             client.SetPluginList([]);

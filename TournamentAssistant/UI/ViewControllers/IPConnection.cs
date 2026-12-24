@@ -46,7 +46,7 @@ namespace TournamentAssistant.UI.ViewControllers
         private string ip = string.Empty;
 
         [UIValue("port")]
-        private string port = "8675";
+        private string port = "443";
 
         [UIAction("ipConnect")]
         public void OnConnect()
@@ -55,7 +55,7 @@ namespace TournamentAssistant.UI.ViewControllers
             {
                 Name = "Custom server",
                 Address = ip,
-                Port = int.Parse(port)
+                WebsocketPort = int.Parse(port)
             };
 
             ServerSelected?.Invoke(server);

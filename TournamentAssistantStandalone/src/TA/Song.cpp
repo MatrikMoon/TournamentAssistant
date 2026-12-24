@@ -6,6 +6,7 @@
 #include "TA/ReplayStreaming.hpp"
 #include "TA/MidPlayModifiers.hpp"
 #include "TA/RealtimeScore.hpp"
+#include "TA/SongDownload.hpp"
 #include "TA/StreamSync.hpp"
 #include "main.hpp"
 
@@ -46,7 +47,6 @@
 #include "metacore/shared/game.hpp"
 #include "songcore/shared/SongCore.hpp"
 #include "songcore/shared/SongLoader/CustomBeatmapLevel.hpp"
-#include "zip.h"
 
 #include <algorithm>
 #include <cctype>
@@ -60,11 +60,6 @@ namespace TA::Song {
     namespace {
         std::string toLower(std::string value) {
             std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-            return value;
-        }
-
-        std::string toUpper(std::string value) {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return char(std::toupper(c)); });
             return value;
         }
 
@@ -123,6 +118,8 @@ namespace TA::Song {
             }
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+            curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
             curl_easy_setopt(curl, CURLOPT_TIMEOUT, 90L);
             curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, false);
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWrite);
@@ -140,35 +137,31 @@ namespace TA::Song {
             return httpCode;
         }
 
-        std::string beatSaverDownloadUrl(std::string const& hash, std::string const& customHostUrl) {
-            PaperLogger.info("Resolving BeatSaver download URL hash='{}' customHost='{}'", hash, customHostUrl);
-            if (!customHostUrl.empty()) {
-                return customHostUrl + toUpper(hash) + ".zip";
-            }
-
+        // BeatSaver's own download link for the map, empty when the lookup fails. The CDN links are tried after it either way
+        std::string beatSaverDownloadUrl(std::string const& hash) {
             std::string response;
             auto status = getUrl("https://api.beatsaver.com/maps/hash/" + hash, response);
             if (status != 200) {
-                PaperLogger.warn("BeatSaver metadata lookup failed for hash='{}', using CDN fallback", hash);
-                return "https://cdn.beatsaver.com/" + hash + ".zip";
+                PaperLogger.warn("BeatSaver metadata lookup failed for hash='{}' status={}", hash, status);
+                return "";
             }
 
             rapidjson::Document document;
             document.Parse(response.data());
-            if (document.HasParseError() || !document.IsObject() || !document.HasMember("versions")) {
-                PaperLogger.warn("BeatSaver metadata parse failed for hash='{}', using CDN fallback", hash);
-                return "https://cdn.beatsaver.com/" + hash + ".zip";
+            if (document.HasParseError() || !document.IsObject() || !document.HasMember("versions") || !document["versions"].IsArray()) {
+                PaperLogger.warn("BeatSaver metadata parse failed for hash='{}'", hash);
+                return "";
             }
 
-            auto versions = document["versions"].GetArray();
-            if (versions.Empty() || !versions[0].HasMember("downloadURL")) {
-                PaperLogger.warn("BeatSaver metadata missing downloadURL for hash='{}', using CDN fallback", hash);
-                return "https://cdn.beatsaver.com/" + hash + ".zip";
+            for (auto const& version : document["versions"].GetArray()) {
+                if (!version.IsObject() || !version.HasMember("hash") || !version.HasMember("downloadURL") || !version["downloadURL"].IsString()) continue;
+                if (version["hash"].IsString() && toLower(version["hash"].GetString()) != hash) continue;
+                auto url = std::string(version["downloadURL"].GetString());
+                PaperLogger.info("BeatSaver download URL resolved {}", url);
+                return url;
             }
-
-            auto url = std::string(versions[0]["downloadURL"].GetString());
-            PaperLogger.info("BeatSaver download URL resolved {}", url);
-            return url;
+            PaperLogger.warn("BeatSaver metadata has no downloadURL for hash='{}'", hash);
+            return "";
         }
 
         void parseBeatSaverDetails(GameplayParameters const& parameters, std::string const& response, SongDetails& details) {
@@ -634,43 +627,88 @@ namespace TA::Song {
         });
     }
 
+    namespace {
+        constexpr char const* kDownloadStaging = "/sdcard/ModData/com.beatgames.beatsaber/Mods/TournamentAssistant/Downloads";
+
+        // A coordinator's LoadSong and the room's own download can ask for the same map at once. They share one
+        // download, so two of them never extract into the same folder
+        std::mutex downloadsMutex;
+        std::map<std::string, std::vector<DownloadCallback>> downloadsInFlight;
+
+        void finishDownload(std::string const& hash, bool success, std::string const& message) {
+            std::vector<DownloadCallback> callbacks;
+            {
+                std::scoped_lock lock(downloadsMutex);
+                auto it = downloadsInFlight.find(hash);
+                if (it == downloadsInFlight.end()) return;
+                callbacks = std::move(it->second);
+                downloadsInFlight.erase(it);
+            }
+            for (auto const& callback : callbacks) {
+                if (callback) callback(success, message);
+            }
+        }
+
+        // SongCore picks the new folder up on its next refresh. A refresh that was already running when the files
+        // landed can finish without it, so one more refresh is made before giving up. Main thread only
+        void refreshUntilLoaded(std::string levelId, std::string hash, int attempt) {
+            PaperLogger.info("Refreshing SongCore for '{}' attempt={}", levelId, attempt + 1);
+            auto refresh = SongCore::API::Loading::RefreshSongs(false);
+            std::thread([refresh, levelId = std::move(levelId), hash = std::move(hash), attempt] {
+                // SongCore hands out an invalid future while its loader doesn't exist yet, and waiting on one is undefined
+                bool finished = false;
+                if (refresh.valid()) finished = refresh.wait_for(std::chrono::seconds(90)) == std::future_status::ready;
+                else std::this_thread::sleep_for(std::chrono::seconds(5));
+                BSML::MainThreadScheduler::Schedule([finished, levelId, hash, attempt] {
+                    if (getLevelById(levelId)) {
+                        SongCore::API::Loading::RefreshLevelPacks();
+                        finishDownload(hash, true, "");
+                        return;
+                    }
+                    if (attempt < 1) {
+                        refreshUntilLoaded(levelId, hash, attempt + 1);
+                        return;
+                    }
+                    PaperLogger.error("SongCore didn't load '{}' after its download, refresh finished={}", levelId, finished);
+                    finishDownload(hash, false, finished ? "The downloaded map didn't load" : "Loading the downloaded map took too long");
+                });
+            }).detach();
+        }
+    }
+
     static void downloadAndInstall(std::string levelId, std::string customHostUrl, DownloadCallback callback) {
-        std::thread([levelId = std::move(levelId), customHostUrl = std::move(customHostUrl), callback = std::move(callback)] {
-            PaperLogger.info("ensureDownloaded worker started levelId='{}'", levelId);
-            auto hash = hashFromLevelId(levelId);
-            auto url = beatSaverDownloadUrl(hash, customHostUrl);
-            std::string zipBytes;
-            auto status = getUrl(url, zipBytes);
-            if (status != 200 || zipBytes.empty()) {
-                PaperLogger.error("Download failed levelId='{}' url='{}' status={} bytes={}", levelId, url, status, zipBytes.size());
-                if (callback) callback(false, "Download failed");
+        auto hash = hashFromLevelId(levelId);
+        {
+            std::scoped_lock lock(downloadsMutex);
+            auto& waiting = downloadsInFlight[hash];
+            waiting.push_back(std::move(callback));
+            if (waiting.size() > 1) {
+                PaperLogger.info("ensureDownloaded joins the download already running for '{}'", levelId);
+                return;
+            }
+        }
+
+        std::thread([levelId = std::move(levelId), customHostUrl = std::move(customHostUrl), hash] {
+            PaperLogger.info("ensureDownloaded worker started levelId='{}' customHost='{}'", levelId, customHostUrl);
+            auto beatSaverUrl = customHostUrl.empty() ? beatSaverDownloadUrl(hash) : "";
+            auto download = SongDownload::downloadZip(SongDownload::candidateUrls(hash, customHostUrl, beatSaverUrl));
+            for (auto const& attempt : download.attempts) PaperLogger.info("Map download {}", attempt);
+            if (!download.ok) {
+                PaperLogger.error("Download failed levelId='{}': {}", levelId, download.error);
+                finishDownload(hash, false, "Couldn't download the map: " + download.error);
                 return;
             }
 
             auto targetFolder = std::string(SongCore::API::Loading::GetPreferredCustomLevelPath()) + "/" + hash;
-            PaperLogger.info("Extracting song levelId='{}' bytes={} target='{}'", levelId, zipBytes.size(), targetFolder);
-            std::filesystem::create_directories(targetFolder);
-            int args = 0;
-            auto zipStatus = zip_stream_extract(zipBytes.data(), zipBytes.length(), targetFolder.c_str(), +[](const char*, void*) -> int { return 0; }, &args);
-            if (zipStatus != 0) {
-                PaperLogger.error("Zip extract failed levelId='{}' status={}", levelId, zipStatus);
-                if (callback) callback(false, "Zip extract failed");
+            PaperLogger.info("Installing song levelId='{}' bytes={} from='{}' target='{}'", levelId, download.zip.size(), download.url, targetFolder);
+            std::string installError;
+            if (!SongDownload::install(download.zip, std::string(kDownloadStaging) + "/" + hash, targetFolder, installError)) {
+                PaperLogger.error("Install failed levelId='{}': {}", levelId, installError);
+                finishDownload(hash, false, "Couldn't install the map: " + installError);
                 return;
             }
 
-            BSML::MainThreadScheduler::Schedule([levelId, callback] {
-                PaperLogger.info("Refreshing SongCore after download '{}'", levelId);
-                SongCore::API::Loading::RefreshSongs(false);
-                SongCore::API::Loading::RefreshLevelPacks();
-                BSML::MainThreadScheduler::ScheduleAfterTime(5.0f, [levelId, callback] {
-                    PaperLogger.info("Checking SongCore refresh result '{}'", levelId);
-                    if (getLevelById(levelId)) {
-                        if (callback) callback(true, "");
-                    } else if (callback) {
-                        callback(false, "Song refresh failed");
-                    }
-                });
-            });
+            BSML::MainThreadScheduler::Schedule([levelId, hash] { refreshUntilLoaded(levelId, hash, 0); });
         }).detach();
     }
 

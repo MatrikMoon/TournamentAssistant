@@ -28,7 +28,11 @@ namespace TournamentAssistant.UI.ViewControllers
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
             base.DidActivate(firstActivation, addedToHierarchy, screenSystemEnabling);
+#if BS_1_39_1_OR_NEWER
+            teamList.TableView.ClearSelection();
+#else
             teamList.tableView.ClearSelection();
+#endif
         }
 
         public void SetTeams(List<Team> teams)
@@ -40,7 +44,11 @@ namespace TournamentAssistant.UI.ViewControllers
                 this.teams.AddRange(teams.Select(x => new TeamListItem(x)));
             }
 
+#if BS_1_39_1_OR_NEWER
+            teamList?.TableView.ReloadData();
+#else
             teamList?.tableView.ReloadData();
+#endif
         }
 
         [UIAction("create-room-pressed")]
@@ -58,7 +66,11 @@ namespace TournamentAssistant.UI.ViewControllers
         [UIAction("#post-parse")]
         private void PostParse()
         {
+#if BS_1_39_1_OR_NEWER
+            teamList?.TableView.ReloadData();
+#else
             teamList?.tableView.ReloadData();
+#endif
         }
     }
 }

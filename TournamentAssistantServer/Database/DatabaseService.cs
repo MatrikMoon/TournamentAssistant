@@ -34,6 +34,11 @@ namespace TournamentAssistantServer.Database
             return new TABKLinkDatabaseContext();
         }
 
+        public ReplayDatabaseContext NewReplayDatabaseContext()
+        {
+            return new ReplayDatabaseContext();
+        }
+
         public DatabaseService()
         {
             // Ensure database is created
@@ -43,6 +48,7 @@ namespace TournamentAssistantServer.Database
             using var webhookDatabase = NewWebhookDatabaseContext();
             using var globalConfigurationDatabase = NewGlobalConfigurationDatabaseContext();
             using var taBkLinkDatabase = NewTABKLinkDatabaseContext();
+            using var replayDatabase = NewReplayDatabaseContext();
 
             tournamentDatabase.Database.EnsureCreated();
             qualifierDatabase.Database.EnsureCreated();
@@ -50,6 +56,7 @@ namespace TournamentAssistantServer.Database
             webhookDatabase.Database.EnsureCreated();
             globalConfigurationDatabase.Database.EnsureCreated();
             taBkLinkDatabase.Database.EnsureCreated();
+            replayDatabase.Database.EnsureCreated();
             globalConfigurationDatabase.EnsureDefaults();
         }
     }

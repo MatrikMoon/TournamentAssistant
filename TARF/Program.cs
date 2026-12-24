@@ -2,6 +2,7 @@ using System.Text.Json;
 using TARF.Bsor;
 using TournamentAssistantShared.Tarf;
 using TournamentAssistantShared.Models.Tarf;
+using TournamentAssistantShared.Sabers;
 using TARF.ScoreSaber;
 
 public static class Program
@@ -226,6 +227,7 @@ public static class Program
         Console.WriteLine($"Modifiers:   {string.Join(", ", header.Settings?.Modifiers ?? new List<string>())}");
         Console.WriteLine($"Colors:      {(header.Colors != null ? "embedded" : "none")}");
         Console.WriteLine($"HSV:         {(header.Hsv != null ? $"embedded ({header.Hsv.Platform}, {header.Hsv.Json.Length:N0} characters)" : "none")}");
+        PrintSabers(header);
         var mapFiles = header.Map?.Files ?? new List<MapFile>();
         Console.WriteLine($"Map files:   {(mapFiles.Count > 0 ? $"embedded ({mapFiles.Sum(x => x.Data.Length):N0} bytes)" : "none")}");
         foreach (var file in mapFiles)
@@ -241,6 +243,30 @@ public static class Program
 
         if (replay.Footer == null) Console.WriteLine("Result:      none, the recording was cut off");
         else Console.WriteLine($"Result:      {replay.Footer.Completion}, score {replay.Footer.FinalScore:N0}");
+    }
+
+    // Custom sabers are stored in the header's custom_fields map: a raw reference (guid), and optionally the
+    // url the saber file was downloaded from and the endpoint it can be re-fetched from. Older TARF files that
+    // only carry the guid still decode here; the url/endpoint simply show as "none".
+    private static void PrintSabers(Header header)
+    {
+        var customFields = header.CustomFields;
+        if (customFields == null ||
+            (!customFields.ContainsKey(SaberFiles.ReplayCustomField)
+             && !customFields.ContainsKey(SaberFiles.ReplayUrlField)
+             && !customFields.ContainsKey(SaberFiles.ReplayEndpointField)))
+        {
+            Console.WriteLine("Sabers:      none");
+            return;
+        }
+
+        customFields.TryGetValue(SaberFiles.ReplayCustomField, out var guid);
+        customFields.TryGetValue(SaberFiles.ReplayUrlField, out var url);
+        customFields.TryGetValue(SaberFiles.ReplayEndpointField, out var endpoint);
+
+        Console.WriteLine($"Sabers:      {(string.IsNullOrEmpty(guid) ? "(no reference)" : guid)}");
+        Console.WriteLine($"  url        {(string.IsNullOrEmpty(url) ? "none" : url)}");
+        Console.WriteLine($"  endpoint   {(string.IsNullOrEmpty(endpoint) ? "none" : endpoint)}");
     }
 
     private static string EventKind(Event tarfEvent)

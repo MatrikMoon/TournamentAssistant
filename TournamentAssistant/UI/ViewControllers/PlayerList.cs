@@ -44,10 +44,18 @@ namespace TournamentAssistant.UI.ViewControllers
                 _players = value.Select(x => new PlayerCellInfo(x)).ToArray();
                 if (customListTableData != null)
                 {
+#if BS_1_39_1_OR_NEWER
+                    customListTableData.Data = new List<CustomCellInfo>(_players.Cast<CustomCellInfo>() as CustomCellInfo[]);
+#else
                     customListTableData.data = new List<CustomCellInfo>(_players.Cast<CustomCellInfo>() as CustomCellInfo[]);
+#endif
 
                     //Must be run on main thread
+#if BS_1_39_1_OR_NEWER
+                    UnityMainThreadTaskScheduler.Factory.StartNew(customListTableData.TableView.ReloadData);
+#else
                     UnityMainThreadTaskScheduler.Factory.StartNew(customListTableData.tableView.ReloadData);
+#endif
                 }
             }
         }
@@ -63,15 +71,27 @@ namespace TournamentAssistant.UI.ViewControllers
             }
             if (addedToHierarchy)
             {
+#if BS_1_39_1_OR_NEWER
+                customListTableData.Data = new List<CustomCellInfo>(_players.Cast<CustomCellInfo>() as CustomCellInfo[]);
+#else
                 customListTableData.data = new List<CustomCellInfo>(_players.Cast<CustomCellInfo>() as CustomCellInfo[]);
+#endif
+#if BS_1_39_1_OR_NEWER
+                customListTableData.TableView.ReloadData();
+#else
                 customListTableData.tableView.ReloadData();
+#endif
             }
         }
 
         [UIAction("player-click")]
         private void ClickedRow(TableView table, int row)
         {
+#if BS_1_39_1_OR_NEWER
+            PlayerClicked?.Invoke((customListTableData.Data[row] as PlayerCellInfo).User);
+#else
             PlayerClicked?.Invoke((customListTableData.data[row] as PlayerCellInfo).User);
+#endif
         }
     }
 }
