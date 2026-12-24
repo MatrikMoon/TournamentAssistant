@@ -14,6 +14,8 @@
 
 namespace TA::UI {
     enum class Page {
+        // the custom saber question, asked once before the first sign-in
+        SaberConsent,
         Connecting,
         // signing in: shows the code to enter at beatkhana.com/otp
         SignIn,
@@ -121,9 +123,11 @@ namespace TA::UI {
         // TA has no leave request, so this reconnects and comes back to this tournament's page
         void LeaveTournament();
         void Reconnect();
+        void AnswerSaberConsent(bool share);
 
         // pages, built once in Construct and bound to the snapshot
         reactive::IReactiveComponent* BuildHeader();
+        reactive::IReactiveComponent* BuildSaberConsentPage();
         reactive::IReactiveComponent* BuildConnectingPage();
         reactive::IReactiveComponent* BuildSignInPage();
         reactive::IReactiveComponent* BuildTournamentListPage();
@@ -134,7 +138,6 @@ namespace TA::UI {
         reactive::IReactiveComponent* BuildQualifierListPage();
         reactive::IReactiveComponent* BuildQualifierMapsPage();
         reactive::IReactiveComponent* BuildPromptModal();
-        reactive::IReactiveComponent* BuildSaberConsentModal();
 
         std::shared_ptr<reactive::IState<bool>> IsPage(Page page);
     };

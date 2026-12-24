@@ -271,9 +271,10 @@ namespace TA::UI {
     }
 
     IReactiveComponent* TournamentApp::BuildHeader() {
-        auto connectedOnly = _snapshot->Map([](Snapshot const& s) { return s.connected; });
-        auto connectingOnly = _snapshot->Map([](Snapshot const& s) { return !s.connected && s.connecting; });
-        auto offline = _snapshot->Map([](Snapshot const& s) { return !s.connected && !s.connecting; });
+        // Nothing has connected yet while the saber question is up, so no connection state is shown with it
+        auto connectedOnly = _snapshot->Map([](Snapshot const& s) { return s.page != Page::SaberConsent && s.connected; });
+        auto connectingOnly = _snapshot->Map([](Snapshot const& s) { return s.page != Page::SaberConsent && !s.connected && s.connecting; });
+        auto offline = _snapshot->Map([](Snapshot const& s) { return s.page != Page::SaberConsent && !s.connected && !s.connecting; });
 
         auto headerWarning = _snapshot->Map([](Snapshot const& s) { return s.sharingSabers && !showsSongCard(s); });
 
@@ -284,6 +285,7 @@ namespace TA::UI {
                     .sText = _snapshot->Map([](Snapshot const& s) -> std::string {
                         auto inTournament = s.page == Page::TeamSelection || s.page == Page::Room || s.page == Page::Qualifiers || s.page == Page::QualifierMaps;
                         if (inTournament && s.tournament) return Format::tournamentName(*s.tournament);
+                        if (s.page == Page::SaberConsent) return "";
                         return s.status;
                     }),
                     .fontSize = Theme::kCaptionSize,
@@ -723,15 +725,15 @@ namespace TA::UI {
         });
     }
     // Asked once per version, before anything else can be done. There's no way to close it without answering
-    IReactiveComponent* TournamentApp::BuildSaberConsentModal() {
-        return modal(_snapshot->Map([](Snapshot const& s) { return s.askSaberConsent; }), {
+    IReactiveComponent* TournamentApp::BuildSaberConsentPage() {
+        return page(IsPage(Page::SaberConsent), {
             text(centered(Style::Heading({.text = "Custom sabers", .color = kSaberWarningColor}))),
             text(centered(Style::Body({.text = SaberSharing::kConsentQuestion, .fontSize = Theme::kHeadingSize - 0.6f, .color = Theme::kText}))),
             text(centered(Style::Body({.text = SaberSharing::kConsentDetails}))),
             row({
-                Button("Yes, share my sabers", [] { SaberSharing::answerConsent(true); }, {.width = 36.0f, .primary = true}),
-                Button("No, keep them private", [] { SaberSharing::answerConsent(false); }, {.width = 36.0f}),
+                Button("Yes, share my sabers", [this] { AnswerSaberConsent(true); }, {.width = 36.0f, .primary = true}),
+                Button("No, keep them private", [this] { AnswerSaberConsent(false); }, {.width = 36.0f}),
             }, {.justifyContent = Justify::Center, .gap = YogaVector::All(Theme::kGap)}),
-        });
+        }, true);
     }
 }

@@ -10,12 +10,13 @@
 
 // Sharing the player's custom sabers with their tournament replays.
 //
-// The first time 1.6.0 runs the player is asked whether they want to share their sabers, and has to answer before
-// TournamentAssistant can be used. The answer becomes the default of the "Share Custom Sabers" modifier, and toggling the
-// modifier changes it. Both are kept in Mods/TournamentAssistant/SaberSharing.json.
+// The first time TournamentAssistant is opened, before it signs in, the player is asked whether they want to share their
+// sabers; it only connects once they've answered. The answer becomes the default of the "Share Custom Sabers" modifier,
+// and toggling the modifier changes it. Both are kept in Mods/TournamentAssistant/SaberSharing.json.
 //
 // While sharing is on, the saber selected in Qosmetics (a .whacker, which Qosmetics also makes from old .qsaber files)
-// is uploaded to the server and its guid goes in the "sabers" custom field of the replay. The guid comes from the file's
+// is uploaded to the server as soon as TournamentAssistant is connected, and its guid goes in the "sabers" custom field
+// of the replay. The guid comes from the file's
 // SHA-256, the same way the server and the PC plugin make it (TournamentAssistantShared/Sabers/SaberFiles.cs)
 namespace TA::SaberSharing {
     constexpr char const* kSettingsPath = "/sdcard/ModData/com.beatgames.beatsaber/Mods/TournamentAssistant/SaberSharing.json";
@@ -29,7 +30,7 @@ namespace TA::SaberSharing {
     constexpr size_t kMaxSaberSize = 100 * 1024 * 1024;
 
     constexpr char const* kConsentQuestion = "Would you like to share your custom saber file and put it into your recorded replay files?";
-    constexpr char const* kConsentDetails = "If you say yes, the saber you play with is uploaded to the TournamentAssistant server whenever a tournament records your replay, and anyone with access to the replay can download it. You can change this at any time with the \"Share Custom Sabers\" modifier.";
+    constexpr char const* kConsentDetails = "If you say yes, the saber you play with is uploaded to the TournamentAssistant server and linked in your tournament replays, so anyone with access to a replay can download it. You can change this at any time with the \"Share Custom Sabers\" modifier.";
     constexpr char const* kWarningText = "WARNING: You are about to share your custom sabers with everyone who has access. Disable \"Share Custom Sabers\" in the modifiers tab";
     constexpr char const* kModifierName = "Share Custom Sabers";
     constexpr char const* kModifierHint = "Uploads your custom saber with your tournament replays, so anyone with access to the replay can download it";

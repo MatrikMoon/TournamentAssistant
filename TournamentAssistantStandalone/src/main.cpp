@@ -5,7 +5,6 @@
 #include "TA/MidPlayModifiers.hpp"
 #include "TA/RealtimeScore.hpp"
 #include "TA/TournamentViewController.hpp"
-#include "TA/UI/SaberConsentPrompt.hpp"
 
 #include "bsml/shared/BSML.hpp"
 #include "custom-types/shared/register.hpp"
@@ -32,7 +31,6 @@ MOD_EXTERN_FUNC void late_load() noexcept {
   TA::AntiPause::installHooks();
   TA::MidPlayModifiers::installHooks();
   TA::RealtimeScoreHooks::installHooks();
-  TA::UI::SaberConsentPrompt::installHooks();
   custom_types::Register::AutoRegister();
   reactive::Init();
   BSML::Init();

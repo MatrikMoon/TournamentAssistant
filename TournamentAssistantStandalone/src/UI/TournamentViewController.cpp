@@ -3,7 +3,6 @@
 #include "TA/Client.hpp"
 #include "TA/SaberSharing.hpp"
 #include "TA/UI/ImageCache.hpp"
-#include "TA/UI/SaberConsentPrompt.hpp"
 #include "TA/UI/TournamentApp.hpp"
 #include "main.hpp"
 
@@ -366,16 +365,19 @@ namespace {
     }
 
     // Everything outside the app's own canvas follows the snapshot: the left side panel and the back button.
-    // The side panel is always there while TournamentAssistant is open, so the Share Custom Sabers modifier can always be reached
+    // The side panel is there while TournamentAssistant is open, so the Share Custom Sabers modifier can always be reached,
+    // except while the saber question is up: that question is all TournamentAssistant shows until it's answered
     void applySnapshot(TA::UI::Snapshot const& snapshot) {
         if (!activeController || !controllerInHierarchy) return;
         applyBackButton(!snapshot.match.has_value());
-        showRoomSidePanel(activeController.ptr());
+        if (snapshot.page == TA::UI::Page::SaberConsent) clearRoomSidePanel();
+        else showRoomSidePanel(activeController.ptr());
 
-        // Upload the saber before a song is started, so the replay only has to pick up its guid.
-        // Checked again on every page change, which catches a saber picked in Qosmetics in the meantime
+        // Upload the saber as soon as TournamentAssistant is connected, long before a song starts, so the replay and the
+        // live stream only have to pick up its guid. Checked again on every page change, which catches a saber picked in
+        // Qosmetics in the meantime
         static std::optional<TA::UI::Page> preparedForPage;
-        if (snapshot.connected && snapshot.sharingSabers && snapshot.tournament && preparedForPage != snapshot.page) {
+        if (snapshot.connected && snapshot.sharingSabers && preparedForPage != snapshot.page) {
             preparedForPage = snapshot.page;
             TA::SaberSharing::prepare();
         } else if (!snapshot.sharingSabers) {
@@ -426,13 +428,19 @@ void TA::TournamentViewController::DidActivate(bool firstActivation, bool addedT
     if (client.inTournament() || client.currentMatch().has_value() || client.activeSong().has_value()) {
         PaperLogger.info("Preserving existing TournamentAssistant session on activation");
         current->Rebuild();
+        TA::SaberSharing::prepare();
         return;
     }
 
-    // A fresh session starts signing in and connecting straight away
+    // A fresh session starts signing in and connecting straight away, unless the custom saber question hasn't been
+    // answered yet: then the question is shown first and answering it connects (TournamentApp::AnswerSaberConsent)
     resetUiState();
     client.disconnect();
     current->ResetSession();
+    if (TA::SaberSharing::consentNeeded()) {
+        PaperLogger.info("Asking whether to share custom sabers before connecting");
+        return;
+    }
     client.connect();
 }
 

@@ -65,6 +65,7 @@ namespace TA::UI {
             .flexController = {.flexDirection = FlexDirection::Column},
             .flexItem = {.flexGrow = 1.0f, .flexShrink = 1.0f, .minSize = {.y = 0.0f}},
             .children = {
+                BuildSaberConsentPage(),
                 BuildConnectingPage(),
                 BuildSignInPage(),
                 BuildTournamentListPage(),
@@ -87,8 +88,6 @@ namespace TA::UI {
                 BuildHeader(),
                 pages,
                 BuildPromptModal(),
-                // last, so it covers everything else including a coordinator's prompt
-                BuildSaberConsentModal(),
             },
         }))->Use();
     }
@@ -124,6 +123,10 @@ namespace TA::UI {
         snapshot.activeSong = client.activeSong();
         snapshot.askSaberConsent = SaberSharing::consentNeeded();
         snapshot.sharingSabers = SaberSharing::enabled();
+        if (snapshot.askSaberConsent) {
+            snapshot.page = Page::SaberConsent;
+            return snapshot;
+        }
         return client.inTournament() ? BuildInTournament(std::move(snapshot)) : BuildOutsideTournament(std::move(snapshot));
     }
 
@@ -323,6 +326,14 @@ namespace TA::UI {
         _navigation = Navigation{};
         _navigation.pendingTournamentId = id;
         Reconnect();
+    }
+
+    void TournamentApp::AnswerSaberConsent(bool share) {
+        SaberSharing::answerConsent(share);
+        // Opening TournamentAssistant waits for the answer before it connects, see TournamentViewController::DidActivate
+        auto& client = Client::instance();
+        if (!client.connected() && !client.connecting()) client.connect();
+        Rebuild();
     }
 
     void TournamentApp::Reconnect() {
