@@ -54,17 +54,44 @@ namespace TournamentAssistant.UI
     // "Share Custom Sabers": a copy of the Pro Mode toggle, icon and all, placed right after it in the modifiers panel while
     // TournamentAssistant holds the panel. The copy loses its GameplayModifierToggle so the game doesn't turn it back into
     // Pro Mode when it starts, and so nothing mistakes it for one of the game's modifiers
+    // CustomSabersLite has its saber list right next to the modifiers, so a saber can be picked while a room is open.
+    // This notices the new pick within a few seconds and starts its upload
+    internal class SaberSelectionWatcher : MonoBehaviour
+    {
+        private const float CheckInterval = 3f;
+
+        public PluginClient Client;
+        private string _selection;
+        private float _nextCheck;
+
+        private void Update()
+        {
+            if (Time.unscaledTime < _nextCheck) return;
+            _nextCheck = Time.unscaledTime + CheckInterval;
+            if (!SaberSharing.Enabled) return;
+
+            var selection = SaberSharing.SelectionKey();
+            if (selection == null || selection == _selection) return;
+            _selection = selection;
+            SaberSharing.Prepare(Client);
+        }
+    }
+
     internal static class ShareSabersModifier
     {
         private static GameObject _clone;
         private static Toggle _toggle;
         private static PluginClient _client;
+        private static SaberSelectionWatcher _watcher;
 
-        // While shown, the selected saber starts uploading as soon as sharing is on, rather than at the end of the song
+        // While shown, the selected saber starts uploading as soon as sharing is on or another saber is picked, rather than when the next song loads
         public static void Add(GameplayModifiersPanelController controller, PluginClient client)
         {
             _client = client;
             SaberSharing.Prepare(client);
+
+            if (_watcher == null) _watcher = new GameObject("TASaberSelectionWatcher").AddComponent<SaberSelectionWatcher>();
+            _watcher.Client = client;
 
             try
             {
@@ -145,9 +172,11 @@ namespace TournamentAssistant.UI
         {
             SaberSharing.Changed -= Sync;
             if (_clone != null) Object.Destroy(_clone);
+            if (_watcher != null) Object.Destroy(_watcher.gameObject);
             _clone = null;
             _toggle = null;
             _client = null;
+            _watcher = null;
         }
 
         private static void Sync()

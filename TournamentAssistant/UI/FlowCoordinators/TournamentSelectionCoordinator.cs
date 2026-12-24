@@ -4,6 +4,7 @@ using IPA.Utilities.Async;
 using System.Linq;
 using System.Threading.Tasks;
 using TournamentAssistant.UI.ViewControllers;
+using TournamentAssistant.Utilities;
 using TournamentAssistantShared;
 using TournamentAssistantShared.Models;
 using TournamentAssistantShared.Sockets;
@@ -23,6 +24,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
         private PatchNotes _patchNotesViewController;
         private SplashScreen _splashScreen;
         private UpdatePrompt _updatePrompt;
+        private SaberConsent _saberConsent;
 
         protected override void DidActivate(bool firstActivation, bool addedToHierarchy, bool screenSystemEnabling)
         {
@@ -44,8 +46,34 @@ namespace TournamentAssistant.UI.FlowCoordinators
 
                 _updatePrompt = BeatSaberUI.CreateViewController<UpdatePrompt>();
 
-                ProvideInitialViewControllers(_splashScreen, _ipConnectionViewController, _patchNotesViewController);
+                // The custom saber question is asked here, before signing in, and it's all that's shown until it's answered
+                if (SaberSharing.ConsentNeeded)
+                {
+                    _saberConsent = BeatSaberUI.CreateViewController<SaberConsent>();
+                    _saberConsent.Answered += SaberConsent_Answered;
+                    // Leaving without answering is fine, it's asked again next time
+                    showBackButton = true;
+                    ProvideInitialViewControllers(_saberConsent);
+                }
+                else
+                {
+                    ProvideInitialViewControllers(_splashScreen, _ipConnectionViewController, _patchNotesViewController);
+                }
             }
+        }
+
+        protected override bool ConnectsWhenOpened => _saberConsent == null;
+
+        private void SaberConsent_Answered(bool share)
+        {
+            _saberConsent.Answered -= SaberConsent_Answered;
+            _saberConsent = null;
+            SaberSharing.AnswerConsent(share);
+
+            ReplaceTopViewController(_splashScreen, null, ViewController.AnimationType.In, ViewController.AnimationDirection.Horizontal);
+            SetLeftScreenViewController(_ipConnectionViewController, ViewController.AnimationType.In);
+            SetRightScreenViewController(_patchNotesViewController, ViewController.AnimationType.In);
+            StartConnecting();
         }
 
         protected override void DidDeactivate(bool removedFromHierarchy, bool screenSystemDisabling)
@@ -55,6 +83,7 @@ namespace TournamentAssistant.UI.FlowCoordinators
             if (removedFromHierarchy)
             {
                 _tournamentSelectionViewController.TournamentSelected -= JoinTournament;
+                if (_saberConsent != null) _saberConsent.Answered -= SaberConsent_Answered;
             }
         }
 
@@ -255,6 +284,9 @@ namespace TournamentAssistant.UI.FlowCoordinators
 
             await UnityMainThreadTaskScheduler.Factory.StartNew(() =>
             {
+                // Signed in, so the shared saber can go up now rather than when a song loads
+                SaberSharing.Prepare(Client);
+
                 _tournamentSelectionViewController.SetTournaments(Client.StateManager.GetTournaments());
                 _tournamentSelectionViewController.TournamentSelected += JoinTournament;
                 PresentViewController(_tournamentSelectionViewController);

@@ -166,7 +166,27 @@ namespace TournamentAssistant.Utilities
             return null;
         }
 
-        private static string FromCustomSabersLite()
+        // What the saber mods have selected, without looking for its file, so it can be checked every few seconds to
+        // notice another saber being picked. Main thread only, like CurrentSaberFile
+        public static string SelectionKey()
+        {
+            try
+            {
+                var plugins = new HashSet<string>(Plugin.GetPluginList());
+                var lite = plugins.Contains("CustomSabersLite") ? SelectionFromCustomSabersLite() : null;
+                var classic = plugins.Contains("Custom Sabers") ? SelectionFromCustomSaberPlugin() : null;
+                return $"{lite}|{classic}";
+            }
+            catch (Exception e)
+            {
+                Logger.Warning($"Could not read the selected custom saber: {e.Message}");
+                return null;
+            }
+        }
+
+        private static string FromCustomSabersLite() => FileForSelection(SelectionFromCustomSabersLite());
+
+        private static string SelectionFromCustomSabersLite()
         {
             // 1.x keeps a SaberValue: SaberHash(Hash) for a custom saber, or a default/trail value
             var config = ResolveFromProjectContext("CustomSabersLite.Configuration.PluginConfig");
@@ -176,7 +196,7 @@ namespace TournamentAssistant.Utilities
 
                 var selected = Property(config, "CurrentlySelectedSaber");
                 if (selected == null || selected.GetType().Name != "SaberHash") return null;
-                return FileForSelection(Property(selected, "Hash") as string);
+                return Property(selected, "Hash") as string;
             }
 
             // 0.x keeps the path relative to CustomSabers, saved as soon as it changes
@@ -184,7 +204,7 @@ namespace TournamentAssistant.Utilities
             if (config != null)
             {
                 if (Property(config, "Enabled") is bool enabled0 && !enabled0) return null;
-                return FileForSelection(Property(config, "CurrentlySelectedSaber") as string);
+                return Property(config, "CurrentlySelectedSaber") as string;
             }
 
             // Not bound (yet), fall back to the saved file. 1.x only saves it when the game closes, so this is the last session's choice
@@ -192,10 +212,12 @@ namespace TournamentAssistant.Utilities
             if (!File.Exists(path)) return null;
             var json = JSON.Parse(File.ReadAllText(path));
             if (json == null || (Has(json, "Enabled") && !json["Enabled"].AsBool)) return null;
-            return FileForSelection(json["CurrentlySelectedSaber"].Value);
+            return json["CurrentlySelectedSaber"].Value;
         }
 
-        private static string FromCustomSaberPlugin()
+        private static string FromCustomSaberPlugin() => FileForSelection(SelectionFromCustomSaberPlugin());
+
+        private static string SelectionFromCustomSaberPlugin()
         {
             var configuration = FindType("CustomSaber.Settings.Configuration");
             var selected = configuration?.GetProperty("CurrentlySelectedSaber", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as string;
@@ -207,7 +229,7 @@ namespace TournamentAssistant.Utilities
             }
 
             if (string.IsNullOrEmpty(selected) || selected == "DefaultSabers") return null;
-            return FileForSelection(selected);
+            return selected;
         }
 
         // A selection is either a CustomSabersLite hash (the MD5 of the file) or a path relative to CustomSabers

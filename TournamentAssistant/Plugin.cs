@@ -183,14 +183,6 @@ namespace TournamentAssistant
 
             SceneManager.sceneLoaded += SceneManager_sceneLoaded;
             SceneManager.sceneUnloaded += SceneManager_sceneUnloaded;
-
-            // Whether to share custom sabers is asked as soon as the menu is up, and every time it comes back until answered
-            BS_Utils.Utilities.BSEvents.lateMenuSceneLoadedFresh += MenuSceneLoadedFresh;
-        }
-
-        private void MenuSceneLoadedFresh(ScenesTransitionSetupDataSO _)
-        {
-            SaberConsentScreen.Show();
         }
 
         public static string[] GetPluginList()
@@ -203,7 +195,6 @@ namespace TournamentAssistant
             if (scene.name == "GameCore")
             {
                 MidPlayModifiers.GameSceneLoaded();
-                SaberConsentScreen.Hide();
             }
         }
 
@@ -212,7 +203,6 @@ namespace TournamentAssistant
             if (scene.name == "GameCore")
             {
                 MidPlayModifiers.GameSceneUnloaded();
-                SaberConsentScreen.Show();
             }
         }
 
@@ -231,13 +221,6 @@ namespace TournamentAssistant
 
         private void MenuButtonPressed()
         {
-            // Nothing in TournamentAssistant opens before the custom saber question is answered
-            if (SaberSharing.ConsentNeeded)
-            {
-                SaberConsentScreen.Show();
-                return;
-            }
-
             _mainFlowCoordinator = Resources.FindObjectsOfTypeAll<MainFlowCoordinator>().First();
             _tournamentSelectionCoordinator = BeatSaberUI.CreateFlowCoordinator<TournamentSelectionCoordinator>();
             _tournamentSelectionCoordinator.DidFinishEvent += tournamentSelectionCoordinator_DidFinishEvent;
@@ -259,8 +242,6 @@ namespace TournamentAssistant
 
         public void Dispose()
         {
-            BS_Utils.Utilities.BSEvents.lateMenuSceneLoadedFresh -= MenuSceneLoadedFresh;
-            SaberConsentScreen.Close();
 
 #if BS_1_39_1_OR_NEWER
             if (MenuButtons.Instance != null)

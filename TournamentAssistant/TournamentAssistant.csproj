@@ -380,7 +380,6 @@
     <Compile Include="Utilities\Updater.cs" />
     <Compile Include="Utilities\SaberSharing.cs" />
     <Compile Include="UI\SaberSharingUI.cs" />
-    <Compile Include="UI\SaberConsentScreen.cs" />
     <Compile Include="UI\ViewControllers\SaberConsent.cs" />
   </ItemGroup>
   <ItemGroup>
